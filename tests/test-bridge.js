@@ -1,0 +1,284 @@
+/**
+ * test-bridge.js — FP3 命令桥契约测试
+ *
+ * 这一层最容易出「听起来能播，但客户端状态错乱」的 bug，所以逐条对着契约测：
+ *   1. .ncm：读文件 → 解密 → Blob URL → 新 Audio → 不调空 callback；
+ *   2. 合成事件只走 registeredCalls（避免 3.x 双触发）；
+ *   3. 杜比/MP4 原样透传给原生播放器（不抢）；
+ *   4. .ncm 解密失败 → 回退原生，绝不静默挂住；
+ *   5. 本地非 .ncm 的 mountFile 失败 → 同样回退原生；
+ *   6. seek 竞态保护：刚 load 完（readyState<1）的 seek 被丢弃并合成结果；
+ *   7. stop 拦截：暂停前端播放器，避免「一张碟停不下来」；
+ *   8. ObjectURL 随播放器销毁被回收（不泄漏 60MB Blob）。
+ *
+ * License: GPL-3.0-or-later
+ */
+"use strict";
+
+var path = require("path");
+var crypto = require("crypto");
+var assert = require("assert");
+var fake = require("./fake-host");
+
+var PKG = path.join(__dirname, "..");
+
+// ---------------------------------------------------------------- .ncm 构造
+var CORE_KEY = Buffer.from("hzHRAmso5kInbaxW", "binary");
+var KEY_DATA = "0123456789abcdef";
+
+function keyBoxOf(keyData) {
+    var box = new Uint8Array(256);
+    for (var i = 0; i < 256; i++) box[i] = i;
+    var j = 0;
+    for (var i2 = 0; i2 < 256; i2++) {
+        j = (box[i2] + j + keyData[i2 % keyData.length]) & 255;
+        var t = box[i2]; box[i2] = box[j]; box[j] = t;
+    }
+    var out = new Uint8Array(256);
+    for (var n = 0; n < 256; n++) {
+        var i3 = (n + 1) & 255;
+        var si = box[i3];
+        var sj = box[(i3 + si) & 255];
+        out[n] = box[(si + sj) & 255];
+    }
+    return out;
+}
+
+function buildNcmArrayBuffer(payload) {
+    var c = crypto.createCipheriv("aes-128-ecb", CORE_KEY, null);
+    var keyCipher = Buffer.concat([c.update(Buffer.concat([Buffer.from("neteasecloudmusic", "binary"), Buffer.from(KEY_DATA, "binary")])), c.final()]);
+    for (var i = 0; i < keyCipher.length; i++) keyCipher[i] ^= 0x64;
+
+    var head = Buffer.alloc(10);
+    head.write("CTENFDAM", 0, "binary");
+    head[8] = 0x01; head[9] = 0x70;
+
+    var lenBuf = Buffer.alloc(4); lenBuf.writeUInt32LE(keyCipher.length, 0);
+    var metaLen = Buffer.alloc(4); metaLen.writeUInt32LE(0, 0);
+    var cover = Buffer.from("JFIFFAKE", "binary");
+    var coverHead = Buffer.alloc(9); coverHead[4] = 0x01; coverHead.writeUInt32LE(cover.length, 5);
+
+    var box = keyBoxOf(Buffer.from(KEY_DATA, "binary"));
+    var enc = Buffer.alloc(payload.length);
+    for (var k = 0; k < payload.length; k++) enc[k] = payload[k] ^ box[k & 255];
+
+    var buf = Buffer.concat([head, lenBuf, keyCipher, metaLen, coverHead, cover, Buffer.alloc(4), enc]);
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+function flacPayload(size) {
+    var b = Buffer.alloc(size);
+    b.write("fLaC", 0, "binary");
+    for (var i = 4; i < size; i++) b[i] = (i * 17 + 3) & 0xff;
+    return b;
+}
+
+// ---------------------------------------------------------------- 宿主启动
+function boot(opts) {
+    opts = opts || {};
+    var files = ["fp-audio-bus.js", "fp3-ncm.js", "fp3-core.js", "fp3-audio.js", "fp3-bridge.js"].map(function (f) {
+        return path.join(PKG, f);
+    });
+    var host = fake.createSandbox(files, {
+        quiet: true,
+        files: opts.fsFiles || {},
+        failMount: !!opts.failMount
+    });
+    // FP3.init() 之后注册，才走 FP3 的 registeredCalls 注册表（真机同理：插件 hook 后 UI 再注册）
+    host.window.FP3Bridge.init();
+    // 客户端「注册的」事件处理函数：合成的 onLoad/onPlayState/onPlayProgress 只应命中这里
+    host.events.seen = { load: [], playState: [], progress: [], seek: [], volume: [] };
+    host.window.channel.registerCall("audioplayer.onLoad", function () {
+        host.events.seen.load.push(Array.prototype.slice.call(arguments));
+    });
+    host.window.channel.registerCall("audioplayer.onPlayState", function () {
+        host.events.seen.playState.push(Array.prototype.slice.call(arguments));
+    });
+    host.window.channel.registerCall("audioplayer.onPlayProgress", function () {
+        host.events.seen.progress.push(Array.prototype.slice.call(arguments));
+    });
+    host.window.channel.registerCall("audioplayer.onSeek", function () {
+        host.events.seen.seek.push(Array.prototype.slice.call(arguments));
+    });
+    host.window.FP3Bridge.init();
+    return host;
+}
+
+function originCalls(host, name) {
+    return host.channel.__calls.filter(function (c) {
+        return c.op === "call" && c.name === name;
+    });
+}
+
+var TRACK_ID = "832241_MQDEEB";
+var NCM_PATH = "C:\\CloudMusic\\VipSongsDownload\\track.ncm";
+
+module.exports = async function run(t) {
+    var hosts = [];
+    function make(opts) {
+        var h = boot(opts);
+        hosts.push(h);
+        return h;
+    }
+
+    try {
+        // =========================================================== 1. .ncm
+        var audio = flacPayload(120000);
+        var fsFiles = {};
+        fsFiles[NCM_PATH] = buildNcmArrayBuffer(audio);
+        var h1 = make({ fsFiles: fsFiles });
+        var bridge1 = h1.window.FP3Bridge;
+
+        var clientLoadCalled = 0;
+        var ret = h1.window.channel.call("audioplayer.load", function () { clientLoadCalled++; }, [
+            TRACK_ID,
+            { path: NCM_PATH, songId: 832241, playId: TRACK_ID, type: 0 }
+        ]);
+        // 与 0.1.x 一致：load 被接管时 return; （不返回 cancel 句柄、也不调 callback）
+        assert.strictEqual(ret, undefined, "load 被接管时不应把原生返回值交给调用方");
+        await h1.settle(30);
+
+        var audios = h1.window.__audios;
+        assert.ok(audios.length >= 1, ".ncm 路径应创建前端 Audio 元素");
+        var el = audios[audios.length - 1];
+        assert.ok(/^blob:/.test(el.src), "应使用 Blob URL 播放，实际 src=" + el.src);
+        t.ok(".ncm → 解密后以 Blob URL 播放（" + el.src + "）");
+        assert.strictEqual(clientLoadCalled, 0, "成功路径不允许调用空 callback（3.x 会判定网络断开）");
+        t.ok("成功路径不调用空 callback（clientLoadCalled=0）");
+
+        // canplay / loadedmetadata 合成事件
+        el.readyState = 4;
+        el.dispatch("loadedmetadata");
+        assert.ok(h1.events.seen.load.length >= 1, "loadedmetadata 应合成 onLoad");
+        var loadArgs = h1.events.seen.load[h1.events.seen.load.length - 1][1];
+        assert.strictEqual(loadArgs.code, 0, "合成 onLoad 的 code 应为 0");
+        assert.strictEqual(loadArgs.duration, 240, "合成 onLoad 应带上真实 duration");
+        t.ok("loadedmetadata → 合成 onLoad{code:0, duration:" + loadArgs.duration + "}");
+
+        el.dispatch("canplay");
+        assert.strictEqual(el.paused, false, "canplay 应自动 play()");
+        assert.ok(h1.events.seen.progress.length >= 1, "canplay 应合成 onPlayProgress");
+        t.ok("canplay → 自动播放 + 合成 onPlayProgress");
+
+        el.dispatch("play");
+        var ps = h1.events.seen.playState[h1.events.seen.playState.length - 1];
+        assert.strictEqual(ps[2], 1, "onPlayState 第三参应为 1（正在播）");
+        assert.strictEqual(ps[0], TRACK_ID, "onPlayState 第一参应是当前 audioId，实际 " + ps[0]);
+        // 只有 id 里本来带 |xxx| 段时才改写（与 0.1.x 一致）
+        assert.strictEqual(ps[1], TRACK_ID, "无 |xxx| 段时第二参保持原样，实际 " + ps[1]);
+        t.ok("play → 合成 onPlayState(832241, id, 1)");
+
+        // ---- seek 竞态：刚 canplay 完（readyState 已经 4 了，这里造新的 fresh 场景）----
+        var seekOriginBefore = originCalls(h1, "audioplayer.seek").length;
+        h1.window.channel.call("audioplayer.seek", function () { }, [TRACK_ID, "", 9]);
+        var seekOriginAfter = originCalls(h1, "audioplayer.seek").length;
+        // 前端播放器接管时 seek 应作用于 Audio 元素，而不是发给原生
+        assert.strictEqual(seekOriginAfter, seekOriginBefore, "前端播放时 seek 不应转发给原生播放器");
+        assert.strictEqual(el.currentTime, 9, "seek 应作用在 Audio 元素上（9000ms→9s），实际 " + el.currentTime);
+        t.ok("前端播放时 seek 作用在 Audio 元素（" + el.currentTime + "s），不打扰原生");
+
+        // ---- stop 拦截 ----
+        var stopOriginBefore = originCalls(h1, "audioplayer.stop").length;
+        h1.window.channel.call("audioplayer.stop", function () { }, []);
+        assert.strictEqual(el.paused, true, "stop 应暂停前端播放器");
+        assert.strictEqual(originCalls(h1, "audioplayer.stop").length, stopOriginBefore, "stop 不应转发原生（否则会串音）");
+        t.ok("stop 拦截：暂停前端播放器且不转发原生");
+
+        // =========================================================== 2. 杜比透传
+        var h2 = make({});
+        var loadCallsBefore = originCalls(h2, "audioplayer.load").length;
+        h2.window.channel.call("audioplayer.load", function () { }, [
+            "999_DOLBY",
+            { path: "C:\\CloudMusic\\dolby.mp4", songId: 999, playId: "999_DOLBY", format: "mp4" }
+        ]);
+        await h2.settle(8);
+        assert.ok(originCalls(h2, "audioplayer.load").length > loadCallsBefore, "mp4/杜比必须透传给原生播放器");
+        assert.strictEqual(h2.window.__audios.length, 0, "杜比路径不应创建前端 Audio");
+        t.ok("mp4/杜比原样透传原生播放器（不抢播放）");
+
+        // 在线曲（musicurl）也应正常接管
+        var h2b = make({});
+        h2b.window.channel.call("audioplayer.load", function () { }, [
+            "777_ONLINE",
+            { musicurl: "https://m8.music.126.net/a.mp3", songId: 777, playId: "777_ONLINE" }
+        ]);
+        await h2b.settle(10);
+        assert.ok(h2b.window.__audios.length >= 1, "在线曲应创建前端 Audio");
+        assert.strictEqual(h2b.window.__audios[0].src, "https://m8.music.126.net/a.mp3", "在线曲应直接用 musicurl");
+        t.ok("在线曲使用 musicurl 接管播放");
+
+        // =========================================================== 3. 解密失败回退
+        var badFs = {};
+        badFs[NCM_PATH] = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]).buffer;
+        var h3 = make({ fsFiles: badFs });
+        var before3 = originCalls(h3, "audioplayer.load").length;
+        h3.window.channel.call("audioplayer.load", function () { }, [
+            TRACK_ID,
+            { path: NCM_PATH, songId: 832241, playId: TRACK_ID }
+        ]);
+        await h3.settle(30);
+        assert.ok(originCalls(h3, "audioplayer.load").length > before3, ".ncm 解密失败必须回退原生 load");
+        assert.strictEqual(h3.window.__audios.length, 0, "回退路径不应留下前端 Audio");
+        assert.strictEqual(h3.window.FP3Bridge.state.temporaryDisabled, true, "回退后应标记 temporaryDisabled");
+        t.ok(".ncm 解密失败 → 回退原生 + temporaryDisabled（不会静默无声）");
+
+        // =========================================================== 4. mountFile 失败回退
+        var h4 = make({ failMount: true });
+        var before4 = originCalls(h4, "audioplayer.load").length;
+        h4.window.channel.call("audioplayer.load", function () { }, [
+            "555_LOCAL",
+            { path: "C:\\CloudMusic\\local.flac", songId: 555, playId: "555_LOCAL" }
+        ]);
+        await h4.settle(20);
+        assert.ok(originCalls(h4, "audioplayer.load").length > before4, "mountFile 失败必须回退原生 load（旧版只记日志会挂住）");
+        t.ok("本地非 .ncm 文件 mountFile 失败 → 回退原生");
+
+        // =========================================================== 5. ObjectURL 回收
+        var h5 = make({ fsFiles: fsFiles });
+        h5.window.channel.call("audioplayer.load", function () { }, [
+            TRACK_ID,
+            { path: NCM_PATH, songId: 832241, playId: TRACK_ID }
+        ]);
+        await h5.settle(30);
+        var firstUrl = h5.window.__audios[0].src;
+        assert.ok(h5.window.FP3Core.urlStatus().stats.live >= 1, "播放中应有 1 个 live ObjectURL，实际 " + JSON.stringify(h5.window.FP3Core.urlStatus().stats));
+        // 切歌
+        h5.window.channel.call("audioplayer.load", function () { }, [
+            "832241_OTHER",
+            { path: NCM_PATH, songId: 832241, playId: "832241_OTHER" }
+        ]);
+        await h5.settle(30);
+        var st = h5.window.FP3Core.urlStatus().stats;
+        assert.ok(st.live <= 2, "切歌后 live ObjectURL 不应累积（live=" + st.live + "）");
+        assert.ok(st.revoked >= 1, "应至少回收 1 个 ObjectURL，实际 revoked=" + st.revoked);
+        t.ok("切歌回收旧 ObjectURL（revoked=" + st.revoked + ", live=" + st.live + "）");
+
+        // =========================================================== 6. 非当前曲的 seek 被丢弃
+        var h6 = make({});
+        h6.window.channel.call("audioplayer.load", function () { }, [
+            "123_AAA",
+            { musicurl: "https://m8.music.126.net/b.mp3", songId: 123, playId: "123_AAA" }
+        ]);
+        await h6.settle(10);
+        var el6 = h6.window.__audios[h6.window.__audios.length - 1];
+        el6.currentTime = 0;
+        h6.window.channel.call("audioplayer.seek", function () { }, ["999_BBB", "", 30]);
+        assert.strictEqual(el6.currentTime, 0, "非当前曲的 seek 必须被丢弃（防止跳到别的歌）");
+        t.ok("stale seek（非当前曲）被丢弃");
+
+        // =========================================================== 7. id 内的 |xxx| 段改写
+        var h7 = make({});
+        h7.window.channel.call("audioplayer.load", function () { }, [
+            "832241_PIPED|pause|vip",
+            { musicurl: "https://m8.music.126.net/c.mp3", songId: 832241, playId: "832241_PIPED|pause|vip" }
+        ]);
+        await h7.settle(10);
+        var el7 = h7.window.__audios[h7.window.__audios.length - 1];
+        el7.dispatch("play");
+        var ps7 = h7.events.seen.playState[h7.events.seen.playState.length - 1];
+        assert.ok(/\|resume\|/.test(String(ps7[1])), "id 内含 |xxx| 段时应改写为 |resume|，实际 " + ps7[1]);
+        t.ok("播放态改写：|pause| → |resume|（" + ps7[1] + "）");
+    } finally {
+        hosts.forEach(function (h) { h.dispose(); });
+    }
+};

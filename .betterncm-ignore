@@ -1,0 +1,9 @@
+# Repository-only files not needed by the plugin runtime / plugin-store sync
+README.md
+LICENSE
+.gitignore
+.betterncm-ignore
+tests/
+tools/
+submission/
+dist/
