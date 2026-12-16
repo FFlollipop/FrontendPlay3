@@ -308,6 +308,34 @@ module.exports = async function run(t) {
         t.ok("禁用后还原 channel.call", he.channel.call === eRawCall);
         t.ok("禁用后还原 channel.registerCall", he.channel.registerCall === eRawReg);
         he.dispose();
+
+        // 模拟网易云自身启动脚本在插件初始化后重新包装 channel.call。
+        var hf = fake.createSandbox(hookFiles, { quiet: true });
+        var fRawCall = hf.channel.call;
+        hf.window.FP3Bridge.init();
+        var oldHooked = hf.channel.call;
+        var ncmWrapper = function (name, callback, args) {
+            // 真实网易云启动脚本会包装当前（已被 FP3 包过的）channel.call，
+            // 而不是回到插件初始化前的原始实现。
+            return oldHooked(name, callback, args);
+        };
+        hf.channel.call = ncmWrapper;
+        await new Promise(function (resolve) { setTimeout(resolve, 250); });
+        t.ok("宿主重写 channel.call 后自动补挂钩子", hf.channel.call !== ncmWrapper && !!hf.channel.call.__fp3Hooked);
+        hf.channel.call("audioplayer.play", function () { }, ["id2", "id2"]);
+        t.eq("补挂后未接管播放器时 play 仍只透传原生一次", originCalls(hf, "audioplayer.play").length, 1);
+        hf.window.FP3Bridge.onAudioplayerLoad(function () { }, [
+            "id3", { musicurl: "https://m8.music.126.net/a.mp3", songId: 3, playId: "id3" }
+        ]);
+        var audiosBeforeReload = hf.window.__audios.length;
+        var loadsBeforeReload = originCalls(hf, "audioplayer.load").length;
+        var reloaded = hf.window.FP3Bridge.nativeReload();
+        t.ok("嵌套宿主包装下 nativeReload 仍把 load 交给原生一次",
+            reloaded && originCalls(hf, "audioplayer.load").length === loadsBeforeReload + 1);
+        t.eq("nativeReload 不被旧 FP3 钩子二次拦截", hf.window.__audios.length, audiosBeforeReload);
+        hf.window.FP3Bridge.setEnabled(false, { silent: true });
+        t.ok("补挂后禁用恢复到宿主包装而非插件初始化前的原始实现", hf.channel.call === ncmWrapper);
+        hf.dispose();
         t.ok("冷启动禁用不接管；启用/禁用可干净还原钩子且不盲发暂停");
     } finally {
         hosts.forEach(function (h) { h.dispose(); });

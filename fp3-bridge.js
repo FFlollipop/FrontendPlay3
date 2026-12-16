@@ -74,6 +74,7 @@
         _nativeResumePos: -1,    // 原生回退后：等待原生 load 成功后补 seek 的位置
         _nativeResumePlayId: null,
         _synDepth: 0,            // >0 表示当前正在派发我们自己合成的事件（用来区分原生回调）
+        _nativeBypass: 0,        // >0 表示正在向原生下发命令，必须绕过自己（含被宿主嵌套的旧钩子）
         readIntercepts: 0,       // 3.2.0：被前端回答的读取类命令次数（getPlayedTime 等）
         info: {
             playState: 2,
@@ -118,6 +119,22 @@
     var channelRef = null;
     var loadDumpDone = false;
     var ncmWorker = null;
+
+    /**
+     * 向原生下发命令并绕过 FP3 自己的钩子。
+     * 网易云启动后可能在我们的钩子外再包一层，补挂后 originCall 内部仍会经过旧 FP3 钩子；
+     * 用共享的 _nativeBypass 让所有旧钩子直接透传，既保留宿主包装，又不会二次拦截自己发出的命令。
+     */
+    function nativeBypassCall(name, callback, args) {
+        if (!originCall) return undefined;
+        S._nativeBypass = (S._nativeBypass | 0) + 1;
+        try {
+            return originCall(name, callback, args);
+        } finally {
+            var n = (S._nativeBypass | 0) - 1;
+            S._nativeBypass = n > 0 ? n : 0;
+        }
+    }
     var ncmWorkerBroken = false;
 
     function debugLog() { C.debugLog.apply(null, arguments); }
@@ -703,6 +720,13 @@
             // 切歌 / seek 打断，正常现象，交给时间线与看门狗，不在这里重试
             return;
         }
+        if (name === "NotAllowedError") {
+            // 浏览器自动播放策略拒绝（典型场景：开机自启后自动续播，页面还没有用户手势）。
+            // 重试不会解除策略，等看门狗逐级升级又会静音十几秒，直接立刻交回原生播放。
+            C.log("warn", "play() 被自动播放策略拒绝，立即回退原生播放");
+            nativeNcmFallback("autoplay-blocked");
+            return;
+        }
         if (S.playRetries >= Math.max(0, Number(C.cfgGet("recovery.maxPlayRetries", 2)))) {
             C.log("error", "play() 连续 " + S.playRetries + " 次被拒绝，等待看门狗升级处理");
             return;
@@ -1027,7 +1051,7 @@
         C.log("warn", "看门狗：重新下发原生 audioplayer.load");
         C.emit("watchdogAction", { step: "nativeReload" });
         try {
-            originCall("audioplayer.load", last.callback || function () { }, last.args);
+            nativeBypassCall("audioplayer.load", last.callback || function () { }, last.args);
             S.progressStamp = C.nowMs();
             return true;
         } catch (e) {
@@ -1221,7 +1245,7 @@
             return false;
         }
         try {
-            originCall("audioplayer.load", last.callback || function () { }, last.args);
+            nativeBypassCall("audioplayer.load", last.callback || function () { }, last.args);
             return true;
         } catch (e) {
             C.log("error", "native fallback load failed: " + C.safeErr(e));
@@ -1245,7 +1269,7 @@
         if (!playId) return;
         var seekId = "fp3resume-" + (++S._refreshSeq);
         try {
-            originCall("audioplayer.seek", function () { }, [playId, seekId, pos]);
+            nativeBypassCall("audioplayer.seek", function () { }, [playId, seekId, pos]);
             notePosition(pos);
             C.log("info", "原生续播：恢复位置 " + pos.toFixed(2) + "s");
             C.emit("nativeResumeSeek", { pos: pos });
@@ -1339,7 +1363,7 @@
             return { passthrough: true };
         }
 
-        try { if (originCall) originCall("audioplayer.pause", function () { }, ["", ""]); } catch (e) { /* ignore */ }
+        try { if (originCall) nativeBypassCall("audioplayer.pause", function () { }, ["", ""]); } catch (e) { /* ignore */ }
 
         // 3.0.0：桌面歌词镜像。3.3.0 起改为**按需**：
         // 只有 shouldMirror()（歌词窗口被证据证明在用 / 策略 always / 手动钉住）才镜像，
@@ -1353,7 +1377,7 @@
         }
 
         if (cfg.disableNcmCache) {
-            try { if (originCall) originCall("storage.clearCache", function () { }, [""]); } catch (e) { /* ignore */ }
+            try { if (originCall) nativeBypassCall("storage.clearCache", function () { }, [""]); } catch (e) { /* ignore */ }
         }
 
         if (path) {
@@ -1411,6 +1435,7 @@
     // =====================================================================
     function buildHookedCall(origin) {
         return function (name, callback, args) {
+            if (S._nativeBypass > 0) return origin.apply(this, arguments);
             try {
                 // 桌面歌词探测：统计命令名（顺带记住客户端真实用过的参数形状，
                 // mirror 要靠它拿到原生播放器认的那个 id 串）
@@ -1641,10 +1666,10 @@
         if (!originCall) return false;
         try {
             if (disabled) {
-                originCall("storage.init", function () { }, ["", "0", ""]);
-                originCall("storage.clearCache", function () { }, [""]);
+                nativeBypassCall("storage.init", function () { }, ["", "0", ""]);
+                nativeBypassCall("storage.clearCache", function () { }, [""]);
             } else {
-                originCall("storage.init", function () { }, ["", "1", ""]);
+                nativeBypassCall("storage.init", function () { }, ["", "1", ""]);
             }
             return true;
         } catch (e) {
@@ -1713,6 +1738,12 @@
         S.progressTimer = setInterval(function () {
             // 禁用态绝不驱动歌词镜像/进度（冷启动禁用的插件应当完全旁观）。
             if (!S.enabled) return;
+            // 网易云自身的启动脚本可能在插件初始化之后重新包装 channel.call，
+            // 导致我们的钩子被覆盖、后续 load/play 全部失联。每个 tick 核对一次，
+            // 发现被换掉就把新的底层实现重新包进来。
+            if (typeof channel !== "undefined" && channel && typeof channel.call === "function" && channel.call !== hookedCall) {
+                try { hookChannelCall(); } catch (e) { /* ignore */ }
+            }
             // 3.3.0：按需镜像的收敛点。每秒最多一次，且放在所有早退之前 ——
             // 即使当前没有播放器（或已原生回退），"该停镜像"也必须能被执行到。
             var tickNow = C.nowMs();
@@ -1827,7 +1858,7 @@
             originCall: function (name, cb, args) {
                 if (!originCall) return false;
                 try {
-                    originCall(name, cb || function () { }, args || []);
+                    nativeBypassCall(name, cb || function () { }, args || []);
                     return true;
                 } catch (e) {
                     C.log("warn", "lyrics originCall " + name + " 失败：" + C.safeErr(e));

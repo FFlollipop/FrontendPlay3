@@ -132,6 +132,30 @@ module.exports = async function run(t) {
         t.eq("重试成功后元素进入播放态", el3.paused, false);
         t.ok("play() 被拒不放弃，自动重试 " + attempts + " 次");
 
+        // =========================================================== ③b 自动播放策略拒绝 → 立即回退原生
+        var h3b = make();
+        h3b.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
+        await h3b.settle(10);
+        var el3b = lastAudio(h3b);
+        var blockedAttempts = 0;
+        el3b.play = function () {
+            blockedAttempts++;
+            var err = new Error("play blocked by autoplay policy");
+            err.name = "NotAllowedError";
+            return Promise.reject(err);
+        };
+        var nativeLoadBefore3b = originCalls(h3b, "audioplayer.load").length;
+        el3b.readyState = 4;
+        el3b.dispatch("loadedmetadata");
+        el3b.dispatch("canplay");
+        await h3b.settle(40);
+        t.eq("NotAllowedError 不浪费重试次数", blockedAttempts, 1);
+        assert.strictEqual(originCalls(h3b, "audioplayer.load").length, nativeLoadBefore3b + 1,
+            "NotAllowedError 应立即把 load 交回原生");
+        t.eq("自动播放被拒后标记 temporaryDisabled", h3b.window.FP3Bridge.state.temporaryDisabled, true);
+        t.eq("自动播放被拒后记录错误名", h3b.window.FP3Bridge.state.lastPlayError, "NotAllowedError");
+        t.ok("自动播放策略拒绝立即回退原生（不再等待看门狗静音十几秒）");
+
         // =========================================================== ④ error 阶梯
         var h4 = make();
         h4.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
