@@ -183,7 +183,13 @@ function createSandbox(files, options) {
     var document = {
         __elements: [],
         head: {
-            appendChild: function (n) { document.__elements.push(n); return n; }
+            appendChild: function (n) { document.__elements.push(n); n.parentNode = document.head; return n; },
+            removeChild: function (n) {
+                var i = document.__elements.indexOf(n);
+                if (i >= 0) document.__elements.splice(i, 1);
+                n.parentNode = null;
+                return n;
+            }
         },
         body: {
             __children: [],
@@ -198,11 +204,14 @@ function createSandbox(files, options) {
                 return c;
             }
         },
-        getElementById: function () { return null; },
+        getElementById: function (id) {
+            for (var i = 0; i < document.__elements.length; i++) {
+                if (document.__elements[i] && document.__elements[i].id === id) return document.__elements[i];
+            }
+            return null;
+        },
         createElement: function (tag) {
-            var e = makeDomElement(tag);
-            document.__elements.push(e);
-            return e;
+            return makeDomElement(tag);
         },
         createElementNS: function (ns, tag) { return makeDomElement(tag); },
         createTextNode: function (t) { return { textContent: t, nodeType: 3 }; },

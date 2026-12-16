@@ -15,7 +15,6 @@
     if (g.FP3Core && g.FP3Core.version) return; // 幂等注入
 
     var VERSION = "1.0";
-    var DIAG_DIR = "C:/betterncm/";
 
     // =====================================================================
     // 存储
@@ -60,6 +59,8 @@
         disableNcmCache: false,
         progressIntervalMs: 100,
         debug: false,
+        // 诊断落盘（fp3-loaded/错误/NCM/首曲等）默认关闭；只写宿主给出的数据目录。
+        diagnostics: false,
         // .ncm 解密策略
         ncm: {
             worker: true,          // 优先 Worker 解密（不阻塞 UI）
@@ -177,15 +178,14 @@
             configMeta.migrated = m.migrated;
             lsSet(CONFIG_KEY, configState);
         }
-        // 3.1.0 一次性升级：probe → mirror。
-        // 依据是 `fp3-lyrics-probe.json`：这个客户端里没有任何 lyric.*/desktoplyric.* 命令通道，
-        // 桌面歌词窗口只看原生播放器进度，所以 probe 永远修不好它。
-        // 只在「没动过这个开关」时迁移一次，用户手动改回 probe/off 之后不再覆盖。
+        // 撤销旧版 3.1.0 的自动 probe → mirror 迁移：
+        // 从未显式选择过歌词模式的用户回到 probe（不写静音 WAV、不驱动原生播放器）。
+        // 用户之后显式选择 mirror（upgrade31 清为 0）不再被覆盖。
         try {
             var ly = configState.lyrics;
-            if (ly && !ly.upgrade31 && String(ly.mode || "probe") === "probe") {
-                ly.mode = "mirror";
-                ly.upgrade31 = 1;
+            if (ly && ly.upgrade31 === 1 && String(ly.mode || "probe") === "mirror") {
+                ly.mode = "probe";
+                ly.upgrade31 = 0;
                 lsSet(CONFIG_KEY, configState);
                 configMeta.migrated = true;
             }
@@ -303,15 +303,94 @@
     function dumpLog() { return logRing.slice(); }
 
     // =====================================================================
-    // 诊断落盘（节流 + 开关）
+    // 诊断落盘（节流 + 默认关闭 + 只写宿主数据目录）
     // =====================================================================
     var diagWrites = Object.create(null);
     var DIAG_MIN_INTERVAL = 1500;
+    var diagLast = { name: "", path: "", ok: null, error: "", at: 0 };
 
-    function writeDiag(name, obj, force) {
-        var key = String(name);
+    function normalizeDir(v) {
+        if (typeof v !== "string") return "";
+        v = v.trim();
+        while (v.length > 1 && /[\\/]$/.test(v)) v = v.slice(0, -1);
+        return v;
+    }
+
+    function dataDirCandidates() {
+        var out = [];
+        try {
+            if (g.betterncm && g.betterncm.app && typeof g.betterncm.app.getDataPath === "function") {
+                out.push(function () { return g.betterncm.app.getDataPath(); });
+            }
+        } catch (e) { /* ignore */ }
+        try {
+            if (g.betterncm_native && g.betterncm_native.app && typeof g.betterncm_native.app.datapath === "function") {
+                out.push(function () { return g.betterncm_native.app.datapath(); });
+            }
+        } catch (e) { /* ignore */ }
+        return out;
+    }
+
+    /** 同步取宿主数据目录；取不到返回 ""（绝不回退到固定路径）。 */
+    function dataDir() {
+        var fns = dataDirCandidates();
+        for (var i = 0; i < fns.length; i++) {
+            try {
+                var dir = normalizeDir(fns[i]());
+                if (dir) return dir;
+            } catch (e) { /* ignore */ }
+        }
+        return "";
+    }
+
+    /** 异步取宿主数据目录（兼容返回 Promise 的宿主 API）；取不到返回 ""。 */
+    function resolveDataDir() {
+        var fns = dataDirCandidates();
+        function next(i) {
+            if (i >= fns.length) return Promise.resolve("");
+            var v;
+            try { v = fns[i](); } catch (e) { return next(i + 1); }
+            if (v && typeof v.then === "function") {
+                return Promise.resolve(v).then(function (x) {
+                    var dir = normalizeDir(x);
+                    return dir || next(i + 1);
+                }, function () {
+                    return next(i + 1);
+                });
+            }
+            var dir2 = normalizeDir(v);
+            return dir2 ? Promise.resolve(dir2) : next(i + 1);
+        }
+        return next(0);
+    }
+
+    function joinPath(dir, name) {
+        var sep = dir.indexOf("\\") >= 0 ? "\\" : "/";
+        return dir.replace(/[\\/]+$/, "") + sep + String(name);
+    }
+
+    function diagStatus() {
+        return {
+            enabled: getConfig().diagnostics === true,
+            dir: dataDir(),
+            last: { name: diagLast.name, path: diagLast.path, ok: diagLast.ok, error: diagLast.error, at: diagLast.at }
+        };
+    }
+
+    /**
+     * opts.manual=true 表示用户手动导出：不受 diagnostics 开关限制，但仍校验目录与写入结果。
+     * 返回 Promise<boolean>；false = 未写（关闭/节流/无数据目录/写入失败）。
+     */
+    function writeDiag(name, obj, force, opts) {
+        opts = opts || {};
+        var manual = opts.manual === true;
+        var key = String(name).replace(/[\\/:*?"<>|]/g, "_");
+        if (!manual && getConfig().diagnostics !== true) {
+            diagLast = { name: key, path: "", ok: null, error: "disabled", at: Date.now() };
+            return Promise.resolve(false);
+        }
         var t = Date.now();
-        if (!force && diagWrites[key] && (t - diagWrites[key]) < DIAG_MIN_INTERVAL) return false;
+        if (!force && diagWrites[key] && (t - diagWrites[key]) < DIAG_MIN_INTERVAL) return Promise.resolve(false);
         diagWrites[key] = t;
         var text;
         try {
@@ -321,23 +400,52 @@
         } catch (e) {
             text = String(obj);
         }
-        return writeText(DIAG_DIR + key, text);
+        if (text === undefined) text = String(obj);
+        return resolveDataDir().then(function (dir) {
+            if (!dir) {
+                diagLast = { name: key, path: "", ok: false, error: "data-dir-unavailable", at: Date.now() };
+                return false;
+            }
+            var path = joinPath(dir, key);
+            return writeText(path, text).then(function (ok) {
+                diagLast = { name: key, path: path, ok: !!ok, error: ok ? "" : "write-failed", at: Date.now() };
+                return !!ok;
+            });
+        });
     }
 
     function writeText(path, text) {
-        try {
-            if (typeof betterncm_native !== "undefined" && betterncm_native.fs && betterncm_native.fs.writeFileText) {
-                betterncm_native.fs.writeFileText(path, text);
-                return true;
+        return new Promise(function (resolve) {
+            var writers = [];
+            try {
+                if (g.betterncm_native && g.betterncm_native.fs && typeof g.betterncm_native.fs.writeFileText === "function") {
+                    writers.push(function () { return g.betterncm_native.fs.writeFileText(path, text); });
+                }
+            } catch (e) { /* ignore */ }
+            try {
+                if (g.betterncm && g.betterncm.fs && typeof g.betterncm.fs.writeFileText === "function") {
+                    writers.push(function () { return g.betterncm.fs.writeFileText(path, text); });
+                }
+            } catch (e) { /* ignore */ }
+
+            function attempt(i) {
+                if (i >= writers.length) { resolve(false); return; }
+                var r;
+                try { r = writers[i](); } catch (e) { attempt(i + 1); return; }
+                if (r && typeof r.then === "function") {
+                    Promise.resolve(r).then(function (ok) {
+                        if (ok === false) { attempt(i + 1); return; }
+                        resolve(true);
+                    }, function () {
+                        attempt(i + 1);
+                    });
+                    return;
+                }
+                if (r === false) { attempt(i + 1); return; }
+                resolve(true);
             }
-        } catch (e) { /* ignore */ }
-        try {
-            if (typeof betterncm !== "undefined" && betterncm.fs && betterncm.fs.writeFileText) {
-                betterncm.fs.writeFileText(path, text);
-                return true;
-            }
-        } catch (e) { /* ignore */ }
-        return false;
+            attempt(0);
+        });
     }
 
     // =====================================================================
@@ -410,7 +518,6 @@
 
     g.FP3Core = {
         version: VERSION,
-        DIAG_DIR: DIAG_DIR,
         lsGet: lsGet,
         lsSet: lsSet,
         nowMs: nowMs,
@@ -430,6 +537,10 @@
         dumpLog: dumpLog,
         clearLog: function () { logRing.length = 0; },
         safeErr: safeErr,
+        dataDir: dataDir,
+        resolveDataDir: resolveDataDir,
+        joinPath: joinPath,
+        diagStatus: diagStatus,
         writeDiag: writeDiag,
         writeText: writeText,
         trackUrl: trackUrl,

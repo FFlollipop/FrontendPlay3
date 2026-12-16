@@ -28,11 +28,53 @@
     var mainPlugin = null;
     var configEl = null;
     var installed = false;
+    var savedFacade = null;
+
+    function saveProp(obj, key) {
+        var rec = { had: false, value: undefined };
+        try {
+            rec.had = Object.prototype.hasOwnProperty.call(obj, key);
+            rec.value = obj[key];
+        } catch (e) { /* ignore */ }
+        return rec;
+    }
+
+    function restoreProp(obj, key, rec) {
+        try {
+            if (!obj || !rec) return;
+            if (rec.had) obj[key] = rec.value;
+            else delete obj[key];
+        } catch (e) { /* ignore */ }
+    }
 
     function installFacade(mp) {
         if (!mp || installed) return;
         installed = true;
         mainPlugin = mp;
+        savedFacade = {
+            mp: mp,
+            mpProps: {},
+            mainPluginGlobal: saveProp(g, "__FP3_MAIN_PLUGIN__"),
+            fp3Global: saveProp(g, "FP3"),
+            nativeAudio: { had: false, value: undefined },
+            nativeHad: false,
+            isMRBNCM: null,
+            betterncmHad: false
+        };
+        var mpKeys = ["fp3", "info", "getFFTData", "audioSource", "audioContext", "audioAnalyser", "eqBus", "eventBus"];
+        for (var i = 0; i < mpKeys.length; i++) savedFacade.mpProps[mpKeys[i]] = saveProp(mp, mpKeys[i]);
+        try {
+            if (g.betterncm_native) {
+                savedFacade.nativeHad = true;
+                savedFacade.nativeAudio = saveProp(g.betterncm_native, "audio");
+            }
+        } catch (e) { /* ignore */ }
+        try {
+            if (g.betterncm) {
+                savedFacade.betterncmHad = true;
+                savedFacade.isMRBNCM = saveProp(g.betterncm, "isMRBNCM");
+            }
+        } catch (e) { /* ignore */ }
         try { g.__FP3_MAIN_PLUGIN__ = mp; } catch (e) { /* ignore */ }
 
         var S = B.state;
@@ -87,6 +129,29 @@
         try { (betterncm || {}).isMRBNCM = true; } catch (e) { /* ignore */ }
     }
 
+    function restoreFacade() {
+        if (!installed || !savedFacade) return;
+        try {
+            var mp = savedFacade.mp;
+            for (var k in savedFacade.mpProps) {
+                if (Object.prototype.hasOwnProperty.call(savedFacade.mpProps, k)) {
+                    restoreProp(mp, k, savedFacade.mpProps[k]);
+                }
+            }
+        } catch (e) { /* ignore */ }
+        restoreProp(g, "__FP3_MAIN_PLUGIN__", savedFacade.mainPluginGlobal);
+        restoreProp(g, "FP3", savedFacade.fp3Global);
+        try {
+            if (savedFacade.nativeHad && g.betterncm_native) restoreProp(g.betterncm_native, "audio", savedFacade.nativeAudio);
+        } catch (e2) { /* ignore */ }
+        try {
+            if (savedFacade.betterncmHad && g.betterncm) restoreProp(g.betterncm, "isMRBNCM", savedFacade.isMRBNCM);
+        } catch (e3) { /* ignore */ }
+        installed = false;
+        mainPlugin = null;
+        savedFacade = null;
+    }
+
     function boot(selfPlugin) {
         var mp = (selfPlugin && selfPlugin.mainPlugin) || selfPlugin;
         installFacade(mp);
@@ -106,18 +171,9 @@
 
     function teardown() {
         try { U.destroy(); } catch (e) { /* ignore */ }
-        try { B.setEnabled(false, { silent: true }); } catch (e) { /* ignore */ }
+        try { B.teardown(); } catch (e) { /* ignore */ }
         try { C.revokeAllUrls(); } catch (e) { /* ignore */ }
-        try {
-            if (B.state.progressTimer) {
-                clearInterval(B.state.progressTimer);
-                B.state.progressTimer = null;
-            }
-        } catch (e) { /* ignore */ }
-        try {
-            var w = g.__FP3_NCM_ASYNC__;
-            if (w && B.state.ncmWorkerRef) B.state.ncmWorkerRef.terminate();
-        } catch (e) { /* ignore */ }
+        try { restoreFacade(); } catch (e) { /* ignore */ }
         C.log("info", "torn down");
     }
 

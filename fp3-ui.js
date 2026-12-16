@@ -261,7 +261,7 @@
         var sec1 = el("div", null);
         sec1.className = "fp3-sec";
         sec1.appendChild(el("h3", null, "播放设置"));
-        sec1.appendChild(checkbox("enabled", "启用前端播放", "启用后声音经 Web Audio 链路输出；杜比/MP4 与失败回退场景仍走原生播放器。", function (on) {
+        sec1.appendChild(checkbox("enabled", "启用前端播放", "启用后声音经 Web Audio 链路输出；杜比/MP4 与失败回退场景仍走原生播放器。禁用时不会接管播放器；若插件以禁用状态启动，之后重新开启建议重启网易云。", function (on) {
             B.setEnabled(on);
             updateStatusRows();
         }));
@@ -355,7 +355,7 @@
             ["probe", "探测（只统计）"],
             ["mirror", "原生歌词（静音时钟）"]
         ];
-        var curMode = C.cfgGet("lyrics.mode", "mirror");
+        var curMode = C.cfgGet("lyrics.mode", "probe");
         for (var mi = 0; mi < LY_MODES.length; mi++) {
             var op = document.createElement("option");
             op.value = LY_MODES[mi][0];
@@ -371,7 +371,8 @@
         };
         secL.appendChild(row("模式", lSel,
             "探测：只统计命令、不改行为。原生歌词：优先用静音 WAV 时钟驱动原生播放器，"
-            + "前端仍输出真实音频；写文件或原生加载失败时自动回退为原曲镜像。"));
+            + "前端仍输出真实音频；写文件或原生加载失败时自动回退为原曲镜像。"
+            + "首次安装默认只探测，不会写 WAV 或启动镜像，需要手动选择后才开启。"));
 
         // ---- 3.3.0：按需镜像（成本控制的核心） ----
         var mirrorSettings = element("div", "fp3-page");
@@ -462,8 +463,11 @@
                 bLyTest.textContent = "lyrics 模块未加载";
                 return;
             }
+            var writeDone = Promise.resolve(false);
             var out = ly.selfTest(function (data) {
-                C.writeDiag("fp3-lyrics-selftest.json", data, true);
+                try {
+                    writeDone = C.writeDiag("fp3-lyrics-selftest.json", data, true, { manual: true });
+                } catch (e) { writeDone = Promise.resolve(false); }
             });
             var h = out.health || {};
             var ev = h.nativeEvents || {};
@@ -471,7 +475,10 @@
                 + "（原生 load " + (ev.load || 0) + " / progress " + (ev.progress || 0)
                 + " / playState " + (ev.playState || 0) + "）";
             lyHealth.style.color = h.ok ? "var(--fp3-ok)" : "var(--fp3-warn)";
-            bLyTest.textContent = "已自检并写入 fp3-lyrics-selftest.json";
+            bLyTest.textContent = "已自检，等待写入…";
+            writeDone.then(function (ok) {
+                bLyTest.textContent = ok ? "已自检并写入 fp3-lyrics-selftest.json" : "自检完成，写入失败";
+            }, function () { bLyTest.textContent = "自检完成，写入失败"; });
             setTimeout(function () { bLyTest.textContent = "桌面歌词自检"; }, 1800);
         };
         var bLyProbe = el("button", null, "导出歌词探测结果");
@@ -479,9 +486,23 @@
         bLyProbe.onclick = function () {
             var ly = B.lyrics();
             var data = ly ? ly.probeSnapshot() : { error: "lyrics-bridge-not-loaded" };
-            var ok = C.writeDiag("fp3-lyrics-probe.json", data, true);
-            bLyProbe.textContent = ok ? "已写入 C:/betterncm/" : "写入失败";
-            setTimeout(function () { bLyProbe.textContent = "导出歌词探测结果"; }, 1600);
+            bLyProbe.disabled = true;
+            bLyProbe.textContent = "导出中…";
+            try {
+                C.writeDiag("fp3-lyrics-probe.json", data, true, { manual: true }).then(function (ok) {
+                    var st = C.diagStatus ? C.diagStatus().last : null;
+                    bLyProbe.textContent = ok ? "已写入 " + ((st && st.path || "").split(/[\\/]/).pop() || "数据目录")
+                        : "写入失败：" + ((st && st.error) || "unknown");
+                    bLyProbe.disabled = false;
+                    setTimeout(function () { bLyProbe.textContent = "导出歌词探测结果"; }, 2200);
+                }, function (e) {
+                    bLyProbe.textContent = "写入失败：" + (e && e.message || e);
+                    bLyProbe.disabled = false;
+                });
+            } catch (e) {
+                bLyProbe.textContent = "写入失败：" + (e && e.message || e);
+                bLyProbe.disabled = false;
+            }
         };
         var lyTools = element("div", "fp3-actions");
         lyTools.appendChild(bLyTest);
@@ -509,6 +530,11 @@
         sec4.className = "fp3-sec";
         sec4.appendChild(el("h3", null, "诊断"));
         sec4.appendChild(checkbox("debug", "调试日志", "在控制台显示详细的调试记录。"));
+        sec4.appendChild(checkbox("diagnostics", "自动诊断落盘",
+            "开启后在加载/出错等节点把诊断写到宿主数据目录；默认关闭。关闭时仍可手动导出文件。"));
+        var diagInfo = element("div", "fp3-hint", "数据目录：" + (C.dataDir() || "未获取到宿主数据目录"));
+        refs.diagInfo = diagInfo;
+        sec4.appendChild(diagInfo);
         var logBox = el("div", null);
         logBox.className = "fp3-log";
         refs.log = logBox;
@@ -538,13 +564,27 @@
         var bDump = el("button", null, "导出诊断到文件");
         bDump.className = "fp3-btn";
         bDump.onclick = function () {
-            var ok = C.writeDiag("fp3-diagnostics.json", {
-                time: C.iso(),
-                bridge: B.status(),
-                log: C.dumpLog()
-            }, true);
-            bDump.textContent = ok ? "已写入 C:/betterncm/" : "写入失败";
-            setTimeout(function () { bDump.textContent = "导出诊断到文件"; }, 1500);
+            bDump.disabled = true;
+            bDump.textContent = "导出中…";
+            try {
+                C.writeDiag("fp3-diagnostics.json", {
+                    time: C.iso(),
+                    bridge: B.status(),
+                    log: C.dumpLog()
+                }, true, { manual: true }).then(function (ok) {
+                    var st = C.diagStatus ? C.diagStatus().last : null;
+                    bDump.textContent = ok ? "已写入 " + ((st && st.path || "").split(/[\\/]/).pop() || "数据目录")
+                        : "写入失败：" + ((st && st.error) || "unknown");
+                    bDump.disabled = false;
+                    setTimeout(function () { bDump.textContent = "导出诊断到文件"; }, 1800);
+                }, function (e) {
+                    bDump.textContent = "写入失败：" + (e && e.message || e);
+                    bDump.disabled = false;
+                });
+            } catch (e) {
+                bDump.textContent = "写入失败：" + (e && e.message || e);
+                bDump.disabled = false;
+            }
         };
         var bClear = el("button", null, "清空日志");
         bClear.className = "fp3-btn";
@@ -574,7 +614,7 @@
         if (refs.page === 1 && refs.lyWin) {
             try {
                 var lys = s.lyrics || {};
-                refs.mirrorSettings.hidden = C.cfgGet("lyrics.mode", "mirror") !== "mirror";
+                refs.mirrorSettings.hidden = C.cfgGet("lyrics.mode", "probe") !== "mirror";
                 var clock = lys.clock || {};
                 var pinned = (lys.window || {}).pinned;
                 refs.pinButtons.forEach(function (button, index) {
@@ -588,6 +628,14 @@
             } catch (e) { /* ignore */ }
         }
         if (refs.page !== 2 || !refs.status) return;
+        if (refs.diagInfo) {
+            try {
+                var ds = C.diagStatus ? C.diagStatus() : {};
+                refs.diagInfo.textContent = "数据目录：" + (ds.dir || "未获取到宿主数据目录")
+                    + " · 自动落盘：" + (ds.enabled ? "已开启" : "关闭")
+                    + (ds.last && ds.last.error ? " · 最近写入：" + ds.last.error : "");
+            } catch (e) { /* ignore */ }
+        }
         var a = s.audio || {};
         var rack = (a.rack || []).join(" → ");
         var ly = s.lyrics || {};

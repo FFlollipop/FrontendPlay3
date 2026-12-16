@@ -15,9 +15,9 @@
 - [x] `LICENSE`（GPL-3.0-or-later）存在
 - [x] `.betterncm-ignore` 已忽略 `README.md`、`LICENSE`、`.gitignore`、`.betterncm-ignore`、`tests/`、`tools/`、`submission/`、`dist/`
 - [x] `.gitignore` 存在
-- [x] 自动化测试：**333 通过 / 0 失败**（在仓库根运行 `node tests\run.js`）
+- [x] 自动化测试：**383 通过 / 0 失败**（在仓库根运行 `node tests\run.js`）
 - [x] 打包与校验通过（`tools\package-plugins.ps1 -OutDir dist -Force`、`tools\verify-bundle.ps1 -Path dist`）
-- [x] 当前预构建：`dist/FrontendPlay3-1.0.plugin`，150,995 字节，SHA-256 `F7F6C17EA939BBF4DD953AAEEBE83C7D32F57E1027E6ACDF63317958D63667B9`
+- [x] 当前预构建：`dist/FrontendPlay3-1.0.plugin`，154,203 字节，SHA-256 `11C0207D3B41C04768719830494A7131E5CF8B3EF1887A4BF02E46EEDA8E40F8`
 
 ## 二、发布前必须完成
 

@@ -16,7 +16,8 @@ var SUITES = [
     { id: "lyrics", name: "桌面歌词桥（probe 观测 / mirror 静音镜像 / 音量恢复）", file: "./test-lyrics" },
     { id: "lyricsclock", name: "静音时钟镜像（WAV 生成 / onLoad 后播放 / 失败回退）", file: "./test-lyrics-clock" },
     { id: "ondemand", name: "按需镜像（窗口门控 / 低码率 / seek 节流 / 长暂停降本）", file: "./test-lyrics-ondemand" },
-    { id: "recovery", name: "卡死自愈接线（拖不动 / 心跳 / play 重试 / error 阶梯）", file: "./test-recovery" }
+    { id: "recovery", name: "卡死自愈接线（拖不动 / 心跳 / play 重试 / error 阶梯）", file: "./test-recovery" },
+    { id: "boot", name: "启动/卸载清理（钩子与 facade 还原 / 禁用冷启动）", file: "./test-boot" }
 ];
 /**
  * run.js — 零依赖测试运行器

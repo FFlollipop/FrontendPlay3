@@ -82,7 +82,8 @@ function boot(opts) {
     var host = fake.createSandbox(files, {
         quiet: true,
         files: opts.fsFiles || {},
-        failMount: !!opts.failMount
+        failMount: !!opts.failMount,
+        storage: opts.storage
     });
     // FP3.init() 之后注册，才走 FP3 的 registeredCalls 注册表（真机同理：插件 hook 后 UI 再注册）
     host.window.FP3Bridge.init();
@@ -278,6 +279,36 @@ module.exports = async function run(t) {
         var ps7 = h7.events.seen.playState[h7.events.seen.playState.length - 1];
         assert.ok(/\|resume\|/.test(String(ps7[1])), "id 内含 |xxx| 段时应改写为 |resume|，实际 " + ps7[1]);
         t.ok("播放态改写：|pause| → |resume|（" + ps7[1] + "）");
+
+        // =========================================================== 8. 冷启动/禁用钩子
+        var hookFiles = ["fp-audio-bus.js", "fp3-ncm.js", "fp3-core.js", "fp3-audio.js", "fp3-bridge.js"].map(function (f) {
+            return path.join(PKG, f);
+        });
+        var disabledStore = {};
+        disabledStore["fp3.config.v2"] = JSON.stringify({ enabled: false });
+        var hd = fake.createSandbox(hookFiles, { quiet: true, storage: disabledStore });
+        var dRawCall = hd.channel.call;
+        var dRawReg = hd.channel.registerCall;
+        hd.window.FP3Bridge.init();
+        t.ok("禁用冷启动不改写 channel.call", hd.channel.call === dRawCall);
+        t.ok("禁用冷启动不改写 channel.registerCall", hd.channel.registerCall === dRawReg);
+        t.eq("禁用冷启动不盲发原生 pause", originCalls(hd, "audioplayer.pause").length, 0);
+        hd.dispose();
+
+        var he = fake.createSandbox(hookFiles, { quiet: true });
+        var eRawCall = he.channel.call;
+        var eRawReg = he.channel.registerCall;
+        he.window.FP3Bridge.init();
+        t.eq("启用初始化不再盲发原生 pause", originCalls(he, "audioplayer.pause").length, 0);
+        t.ok("启用后安装 channel.call 钩子", he.channel.call !== eRawCall);
+        t.ok("启用后安装 channel.registerCall 钩子", he.channel.registerCall !== eRawReg);
+        he.channel.call("audioplayer.play", function () { }, ["id1", "id1"]);
+        t.eq("尚未接管播放器时 play 命令透传原生", originCalls(he, "audioplayer.play").length, 1);
+        he.window.FP3Bridge.setEnabled(false, { silent: true });
+        t.ok("禁用后还原 channel.call", he.channel.call === eRawCall);
+        t.ok("禁用后还原 channel.registerCall", he.channel.registerCall === eRawReg);
+        he.dispose();
+        t.ok("冷启动禁用不接管；启用/禁用可干净还原钩子且不盲发暂停");
     } finally {
         hosts.forEach(function (h) { h.dispose(); });
     }

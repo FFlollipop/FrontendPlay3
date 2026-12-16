@@ -480,6 +480,12 @@
 
         function clockDir() {
             try {
+                if (g.FP3Core && typeof g.FP3Core.dataDir === "function") {
+                    var d = g.FP3Core.dataDir();
+                    if (typeof d === "string" && d) return d;
+                }
+            } catch (e) { /* ignore */ }
+            try {
                 if (g.betterncm_native && g.betterncm_native.app && typeof g.betterncm_native.app.datapath === "function") {
                     var p = g.betterncm_native.app.datapath();
                     if (typeof p === "string" && p) return p;
@@ -491,7 +497,7 @@
                     if (typeof q === "string" && q) return q;
                 }
             } catch (e) { /* ignore */ }
-            return "C:\\betterncm";
+            return "";
         }
 
         function putAscii(u8, off, s) {
@@ -731,10 +737,15 @@
 
         function beginClockMirror(audioId, audioInfo, loadArgs, sec) {
             var writer = clockWriter();
+            var dir = clockDir();
+            if (!dir || !writer) return beginLegacyMirror(audioId, audioInfo, loadArgs, !dir ? "no-data-dir" : "no-writer");
             var ticket = (st.clockTicket | 0) + 1;
             st.clockTicket = ticket;
             var pair = playPairFrom(audioId, loadArgs);
-            var path = clockDir() + "\\fp3-clock-" + now() + "-" + ticket + ".wav";
+            var fname = "fp3-clock-" + now() + "-" + ticket + ".wav";
+            var path = (g.FP3Core && typeof g.FP3Core.joinPath === "function")
+                ? g.FP3Core.joinPath(dir, fname)
+                : dir.replace(/[\\/]+$/, "") + (dir.indexOf("\\") >= 0 ? "\\" : "/") + fname;
             var bytes = 44 + Math.max(1, Math.ceil(sec * CLOCK_RATE));
             var dur = Number(audioInfo && audioInfo.songDuration);
             if (!isFinite(dur) || dur <= 0) dur = Number(audioInfo && audioInfo.duration) || 0;
@@ -808,11 +819,11 @@
             resetClock("restart");
 
             var sec = o.silentClock ? clockSeconds(audioInfo) : 0;
-            if (sec > 0 && clockWriter()) {
+            if (sec > 0 && clockWriter() && clockDir()) {
                 return beginClockMirror(audioId, audioInfo, loadArgs, sec);
             }
             return beginLegacyMirror(audioId, audioInfo, loadArgs,
-                !o.silentClock ? "silent-disabled" : (sec > 0 ? "no-writer" : "no-duration"));
+                !o.silentClock ? "silent-disabled" : (sec > 0 ? (!clockDir() ? "no-data-dir" : "no-writer") : "no-duration"));
         }
 
         /** 桥接层在原生回调里调用：用来判断"原生到底有没有真的在动" */
@@ -1150,7 +1161,7 @@
             var m = String(mode || "probe");
             if (MODES.indexOf(m) < 0) m = "probe";
             var prev = c().mode;
-            if (H.setConfig) H.setConfig({ mode: m });
+            if (H.setConfig) H.setConfig({ mode: m, upgrade31: 0 });
             if (m !== "mirror") stopMirror({ reason: "mode-changed" });
             log("info", "lyrics 模式：" + prev + " → " + m);
             return m;

@@ -89,11 +89,32 @@
     };
 
     var registeredCalls = Object.create(null);
-    try { g.registeredCalls = registeredCalls; } catch (e) { /* ignore */ }
+    var GLOBAL_REG_KEY = "__FP3_REGISTERED_CALLS__";
+    var savedGlobalReg = null;
+    try {
+        savedGlobalReg = {
+            had: Object.prototype.hasOwnProperty.call(g, GLOBAL_REG_KEY),
+            value: g[GLOBAL_REG_KEY]
+        };
+    } catch (e) { savedGlobalReg = null; }
+
+    function installGlobalRegistry() {
+        try { g[GLOBAL_REG_KEY] = registeredCalls; } catch (e) { /* ignore */ }
+    }
+
+    function restoreGlobalRegistry() {
+        try {
+            if (savedGlobalReg && savedGlobalReg.had) g[GLOBAL_REG_KEY] = savedGlobalReg.value;
+            else { try { delete g[GLOBAL_REG_KEY]; } catch (e) { /* ignore */ } }
+        } catch (e) { /* ignore */ }
+    }
 
     var originCall = null;
     var hookedCall = null;
     var originRegisterCall = null;
+    var rawCall = null;
+    var rawRegisterCall = null;
+    var wrappedRegisterCall = null;
     var channelRef = null;
     var loadDumpDone = false;
     var ncmWorker = null;
@@ -156,12 +177,14 @@
         if (typeof callback !== "function") return callback;
         if (/^player\.on(?:desktoplyricaction|desktopmousewheel)$/i.test(name)) {
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (S.lyrics) S.lyrics.noteWindowAction(name, Array.prototype.slice.call(arguments));
                 return callback.apply(this, arguments);
             };
         }
         if (name === "audioplayer.onPlayProgress") {
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (mirrorShielding(name)) {
                     try { if (S.lyrics) S.lyrics.noteNativeEvent(name, arguments); } catch (e) { /* ignore */ }
                     return;   // 影子进度不许写 S.info，更不许送回 UI
@@ -181,6 +204,7 @@
         }
         if (name === "audioplayer.onLoad") {
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (mirrorShielding(name)) {
                     try { if (S.lyrics) S.lyrics.noteNativeEvent(name, arguments); } catch (e) { /* ignore */ }
                     return;
@@ -197,6 +221,7 @@
         }
         if (name === "audioplayer.onPlayState") {
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (mirrorShielding(name)) {
                     try { if (S.lyrics) S.lyrics.noteNativeEvent(name, arguments); } catch (e) { /* ignore */ }
                     return;
@@ -210,6 +235,7 @@
         }
         if (name === "audioplayer.onSeek") {
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (mirrorShielding(name)) {
                     try { if (S.lyrics) S.lyrics.noteNativeEvent(name, arguments); } catch (e) { /* ignore */ }
                     return;
@@ -226,6 +252,7 @@
         if (MIRROR_SHIELD.indexOf(name) >= 0) {
             // onVolume / onSeek / onBuffering / onEnd：不需要维护内部状态，只需要屏蔽
             return function () {
+                if (!S.enabled) return callback.apply(this, arguments);
                 if (mirrorShielding(name)) {
                     try { if (S.lyrics) S.lyrics.noteNativeEvent(name, arguments); } catch (e) { /* ignore */ }
                     return;
@@ -240,7 +267,8 @@
         if (typeof channel === "undefined" || !channel || typeof channel.registerCall !== "function") return false;
         if (channel.registerCall.__fp3Hooked) return true;
         channelRef = channel;
-        originRegisterCall = channel.registerCall.bind(channel);
+        rawRegisterCall = channel.registerCall;
+        originRegisterCall = rawRegisterCall.bind(channel);
         var wrapped = function (name, callback) {
             var cb = callback;
             try {
@@ -262,12 +290,31 @@
             return originRegisterCall.apply(null, arguments);
         };
         wrapped.__fp3Hooked = true;
+        try { wrapped.__fp3Origin = rawRegisterCall; } catch (e) { /* ignore */ }
+        wrappedRegisterCall = wrapped;
         try { channel.registerCall = wrapped; } catch (e) {
             C.log("error", "registerCall hook failed: " + C.safeErr(e));
             return false;
         }
         C.log("info", "channel.registerCall hooked");
         return true;
+    }
+
+    function restoreChannelHooks() {
+        try {
+            if (channelRef && rawCall && channelRef.call === hookedCall) channelRef.call = rawCall;
+        } catch (e) { /* ignore */ }
+        try {
+            if (channelRef && rawRegisterCall && channelRef.registerCall === wrappedRegisterCall) {
+                channelRef.registerCall = rawRegisterCall;
+            }
+        } catch (e) { /* ignore */ }
+        originCall = null;
+        hookedCall = null;
+        rawCall = null;
+        originRegisterCall = null;
+        rawRegisterCall = null;
+        wrappedRegisterCall = null;
     }
 
     // =====================================================================
@@ -1014,6 +1061,7 @@
             ncmWorkerBroken = true;
             C.log("warn", "ncm worker unavailable → 主线程分片解密");
         } else {
+            try { S.ncmWorkerRef = ncmWorker; } catch (e) { /* ignore */ }
             C.log("info", "ncm worker ready");
         }
         return ncmWorker;
@@ -1055,8 +1103,17 @@
             ncmWorkerBroken = true;
             try { w.terminate(); } catch (e) { /* ignore */ }
             ncmWorker = null;
+            try { S.ncmWorkerRef = null; } catch (e2) { /* ignore */ }
             return decryptChunkedFallback(ab);
         });
+    }
+
+    function terminateNcmWorker() {
+        var w = ncmWorker || S.ncmWorkerRef;
+        ncmWorker = null;
+        ncmWorkerBroken = false;
+        try { S.ncmWorkerRef = null; } catch (e) { /* ignore */ }
+        try { if (w && typeof w.terminate === "function") w.terminate(); } catch (e) { /* ignore */ }
     }
 
     function mountDecrypted(result, pstr, nextGen) {
@@ -1358,6 +1415,7 @@
                 // 桌面歌词探测：统计命令名（顺带记住客户端真实用过的参数形状，
                 // mirror 要靠它拿到原生播放器认的那个 id 串）
                 if (S.lyrics) S.lyrics.noteCall(name, args);
+                if (!S.enabled) return origin.apply(this, arguments);
                 // 1.0.3：前端持有的在线曲地址刷新结果。原生播放器此时并未消费本次 load，
                 // 所以这个回传只可能来自我们发起的刷新请求；吞掉它并按新 URL 重建。
                 if (name === "audioplayer.setRefreshSongUrlResult" && !S.isDolbyAtm && !S.temporaryDisabled) {
@@ -1368,6 +1426,15 @@
                 // 1.0.3：原生回退后必须保持 sticky，绝不在 play-command 上自动重装前端
                 // （旧逻辑会重放同一个过期 URL，再次 error → fallback → play 死循环）。
                 if (S.temporaryDisabled && name !== "audioplayer.load" && !S.isDolbyAtm) {
+                    return origin.apply(this, arguments);
+                }
+
+                // 刚加载/刚启用、尚未接管过任何 load：这时原生还在自己播放（或已自动续播），
+                // 播放控制必须原样透传，不能吞掉命令，也绝不能暂停唯一声源。
+                if (!S.currentAudioPlayer && !S._lastLoad && !S.temporaryDisabled && !S.isDolbyAtm
+                    && (name === "audioplayer.play" || name === "audioplayer.pause"
+                        || name === "audioplayer.stop" || name === "audioplayer.seek"
+                        || name === "audioplayer.setVolume")) {
                     return origin.apply(this, arguments);
                 }
 
@@ -1552,9 +1619,12 @@
         if (channel.call.__fp3Hooked) {
             originCall = channel.call.__fp3Origin || originCall;
             hookedCall = channel.call;
+            channelRef = channel;
             return true;
         }
-        originCall = channel.call.bind(channel);
+        channelRef = channel;
+        rawCall = channel.call;
+        originCall = rawCall.bind(channel);
         hookedCall = buildHookedCall(originCall);
         try { hookedCall.__fp3Hooked = true; } catch (e) { /* ignore */ }
         try { hookedCall.__fp3Origin = originCall; } catch (e) { /* ignore */ }
@@ -1607,19 +1677,24 @@
         S.enabled = !!enabled;
         if (!opts.silent) C.cfgSet("enabled", S.enabled);
         if (S.enabled) {
-            try { if (originCall) originCall("audioplayer.pause", function () { }, ["", ""]); } catch (e) { /* ignore */ }
-            if (hookedCall && channelRef) channelRef.call = hookedCall;
+            hookRegisterCall();
+            hookChannelCall();
+            installGlobalRegistry();
             if (S.watchdog && C.cfgGet("watchdog.enabled", true) !== false) S.watchdog.start();
             applyDisabledStyle(false);
         } else {
-            if (originCall && channelRef) channelRef.call = originCall;
             S.generation++;
             S.playIntent = false;
+            S._lastLoad = null;
             if (S.watchdog) S.watchdog.stop();
             // 禁用时必须解除歌词镜像，否则原生音量还停在 0（用户会以为"插件禁用后没声音"）
             if (S.lyrics) S.lyrics.stopMirror({ dropLoad: true, reason: "disabled" });
             stopCurrentPlayer();
-            applyDisabledStyle(true);
+            terminateNcmWorker();
+            // 先完成需要原始 channel.call 的收尾（恢复音量/暂停原生），再还原钩子。
+            restoreChannelHooks();
+            restoreGlobalRegistry();
+            applyDisabledStyle(opts.silent ? false : true);
         }
         C.emit("enabledChanged", { enabled: S.enabled });
         var b = g.FPAudioBus;
@@ -1636,6 +1711,8 @@
         var lastEmitAt = 0;
         var lastLyricTick = 0;
         S.progressTimer = setInterval(function () {
+            // 禁用态绝不驱动歌词镜像/进度（冷启动禁用的插件应当完全旁观）。
+            if (!S.enabled) return;
             // 3.3.0：按需镜像的收敛点。每秒最多一次，且放在所有早退之前 ——
             // 即使当前没有播放器（或已原生回退），"该停镜像"也必须能被执行到。
             var tickNow = C.nowMs();
@@ -1644,7 +1721,7 @@
                 try { S.lyrics.tick(); } catch (e) { /* ignore */ }
             }
             var audio = S.currentAudioPlayer;
-            if (!S.enabled || S.isDolbyAtm) return;
+            if (S.isDolbyAtm) return;
             if (!audio || S.temporaryDisabled) return;   // 原生回退态：进度由原生回调驱动
             if (S._recovering || S._pendingMediaRecovery) return;   // 内部重载/等刷新期间不向外发假进度
 
@@ -1773,9 +1850,6 @@
         var cfg = C.getConfig();
         S.volume = C.readPlayerVolumeSetting(0.5);
 
-        hookRegisterCall();
-        var hooked = hookChannelCall();
-
         S.getFFTData = A.getFFTData;
         A.registerBusHost();
 
@@ -1783,10 +1857,18 @@
         initWatchdog();
         initLyrics();
 
-        if (cfg.enabled && hooked) setEnabled(true, { silent: true });
-        else {
-            S.enabled = !!cfg.enabled;
-            if (!cfg.enabled) applyDisabledStyle(true);
+        var hooked = false;
+        if (cfg.enabled) {
+            hookRegisterCall();
+            hooked = hookChannelCall();
+            if (hooked) setEnabled(true, { silent: true });
+            else {
+                S.enabled = false;
+                applyDisabledStyle(true);
+            }
+        } else {
+            S.enabled = false;
+            applyDisabledStyle(true);
         }
 
         startProgressTimer(cfg.progressIntervalMs || 100);
@@ -1808,6 +1890,23 @@
         }, true);
         C.log("info", "FrontendPlay3 " + VERSION + " loaded (enabled=" + S.enabled + ")");
         return { hooked: hooked, hookedRegister: !!originRegisterCall };
+    }
+
+    function teardown() {
+        try { setEnabled(false, { silent: true }); } catch (e) { /* ignore */ }
+        try { restoreChannelHooks(); } catch (e2) { /* ignore */ }
+        try { restoreGlobalRegistry(); } catch (e3) { /* ignore */ }
+        try { terminateNcmWorker(); } catch (e4) { /* ignore */ }
+        try {
+            if (S.progressTimer) {
+                clearInterval(S.progressTimer);
+                S.progressTimer = null;
+            }
+        } catch (e5) { /* ignore */ }
+        try { C.off("graphAttached", syncAudioMirror); } catch (e6) { /* ignore */ }
+        try { C.off("graphDetached", syncAudioMirror); } catch (e7) { /* ignore */ }
+        try { applyDisabledStyle(false); } catch (e8) { /* ignore */ }
+        C.log("info", "bridge torn down");
     }
 
     function syncAudioMirror() {
@@ -1862,6 +1961,7 @@
         state: S,
         registeredCalls: registeredCalls,
         init: init,
+        teardown: teardown,
         setEnabled: setEnabled,
         setNcmCacheDisabled: setNcmCacheDisabled,
         stopCurrentPlayer: stopCurrentPlayer,

@@ -235,9 +235,9 @@ module.exports = async function run(t) {
         t.eq("镜像把原生静音（避免两路声音叠加）", setVol[setVol.length - 1].args[2], 0);
         t.ok("mirror 模式：原生 load + 音量 0 + play，桌面歌词有数据源而声音只走前端");
 
-        // =========================================================== ⑧ 3.1.0 配置一次性升级
-        // 探针已证明这个客户端没有 lyric.* 命令通道 → 老用户存的 probe 必须自动升级成 mirror；
-        // 但只升级一次：用户手动改回 probe/off 之后不许再覆盖他的选择。
+        // =========================================================== ⑧ 歌词镜像不再默认开启
+        // 新配置默认 probe；旧版被自动升级成 mirror 的配置（upgrade31=1）回退为 probe；
+        // 用户显式选择的 mirror（upgrade31=0）保持不变。
         function coreWith(lyricsCfg) {
             var store = {};
             store["fp3.config.v2"] = JSON.stringify({ lyrics: lyricsCfg });
@@ -245,8 +245,8 @@ module.exports = async function run(t) {
             return { C: h.window.FP3Core, store: store, h: h };
         }
         var cu = coreWith({ mode: "probe" });
-        t.eq("老配置 probe 自动升级成 mirror", cu.C.cfgGet("lyrics.mode"), "mirror");
-        t.eq("升级只发生一次（打标记）", cu.C.cfgGet("lyrics.upgrade31", 0), 1);
+        t.eq("新配置 probe 保持 probe（不自动开启镜像）", cu.C.cfgGet("lyrics.mode"), "probe");
+        t.eq("新配置不写入升级标记", cu.C.cfgGet("lyrics.upgrade31", 0), 0);
         cu.h.dispose();
 
         var cu2 = coreWith({ mode: "probe", upgrade31: 1 });
@@ -258,9 +258,37 @@ module.exports = async function run(t) {
         cu3.h.dispose();
 
         var cu4 = coreWith({ mode: "mirror" });
-        t.eq("已经是 mirror 的保持 mirror", cu4.C.cfgGet("lyrics.mode"), "mirror");
+        t.eq("用户显式选择的 mirror 保持 mirror", cu4.C.cfgGet("lyrics.mode"), "mirror");
         cu4.h.dispose();
-        t.ok("3.1.0：probe → mirror 一次性升级，尊重用户手动选择");
+        var cu5 = coreWith({ mode: "mirror", upgrade31: 1 });
+        t.eq("旧版自动升级出的 mirror 回退为 probe", cu5.C.cfgGet("lyrics.mode"), "probe");
+        t.eq("回退后清除自动升级标记", cu5.C.cfgGet("lyrics.upgrade31", 0), 0);
+        cu5.h.dispose();
+        t.ok("歌词镜像不再被自动开启，尊重用户显式选择");
+
+        // =========================================================== ⑧b 诊断落盘
+        var hd = fake.createSandbox([path.join(PKG, "fp3-core.js")], { quiet: true });
+        var Cd = hd.window.FP3Core;
+        t.eq("诊断默认关闭", Cd.diagStatus().enabled, false);
+        t.eq("诊断默认关闭时不写盘", await Cd.writeDiag("fp3-default.json", { a: 1 }, true), false);
+        t.eq("默认关闭不产生任何写调用", hd.fsCalls.filter(function (x) { return x.op === "writeFileText"; }).length, 0);
+        hd.window.betterncm.app = { getDataPath: function () { return "D:\\NCMData\\"; } };
+        t.eq("手动导出写到宿主数据目录", await Cd.writeDiag("fp3-manual.json", { a: 1 }, true, { manual: true }), true);
+        var wrote = hd.fsCalls.filter(function (x) { return x.op === "writeFileText"; });
+        t.eq("手动导出使用真实数据目录", wrote[wrote.length - 1].path, "D:\\NCMData\\fp3-manual.json");
+        Cd.cfgSet("diagnostics", true);
+        hd.window.betterncm_native.fs.writeFileText = function () { return Promise.resolve(false); };
+        hd.window.betterncm.fs.writeFileText = function () { return Promise.resolve(false); };
+        t.eq("写入失败如实返回 false", await Cd.writeDiag("fp3-fail.json", { a: 1 }, true), false);
+        t.eq("写入失败被记录", Cd.diagStatus().last.error, "write-failed");
+        hd.dispose();
+
+        var hd2 = fake.createSandbox([path.join(PKG, "fp3-core.js")], { quiet: true });
+        var Cd2 = hd2.window.FP3Core;
+        t.eq("取不到数据目录时不写固定路径", await Cd2.writeDiag("fp3-nodir.json", { a: 1 }, true, { manual: true }), false);
+        t.eq("无数据目录的原因被记录", Cd2.diagStatus().last.error, "data-dir-unavailable");
+        t.eq("无数据目录时不产生写调用", hd2.fsCalls.filter(function (x) { return x.op === "writeFileText"; }).length, 0);
+        hd2.dispose();
 
         // =========================================================== ⑨ 3.2.0 镜像屏蔽
         // 用户实测：歌词能滚了，但「点播放从头开始 / 音量图标永远是静音 / 进度条被拖回开头」。
@@ -382,10 +410,18 @@ module.exports = async function run(t) {
         t.eq("首页只显示播放设置", pages.map(function (p) { return p.hidden; }).join(","), "false,true,true");
         tabs[0].onkeydown({ key: "End", preventDefault: function () {} });
         t.eq("End 键打开诊断页", tabs[2].getAttribute("aria-selected"), "true");
-        var debug = walk(pages[2]).filter(function (n) { return n.type === "checkbox"; }).pop();
+        var checkboxes = walk(pages[2]).filter(function (n) { return n.type === "checkbox"; });
+        // 页尾最后两个 checkbox 依次是「调试日志」「自动诊断落盘」。
+        var tailChecks = checkboxes.slice(-2);
+        var debug = tailChecks[0];
         debug.checked = true;
         debug.onchange();
         t.eq("诊断页开关保存后可正常刷新", h8.window.FP3Core.cfgGet("debug"), true);
+        var diagSwitch = tailChecks[1];
+        t.ok("诊断页有自动诊断落盘开关", !!diagSwitch);
+        diagSwitch.checked = true;
+        diagSwitch.onchange();
+        t.eq("自动诊断落盘开关可保存", h8.window.FP3Core.cfgGet("diagnostics"), true);
         findButton(uiRoot, "清空日志").onclick();
         t.eq("清空日志后诊断数据同步清空", h8.window.FP3Core.dumpLog().length, 0);
         tabs[1].onclick();

@@ -40,7 +40,7 @@
 
 > 本项目是一个 vibecoding 项目（由用户与 AI 编程助手协作完成）。
 
-FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `audioplayer.*`，以 `HTMLAudioElement` + Web Audio API 播放；提供可插拔的 `FPAudioBus` DSP 总线、Worker 优先的 `.ncm` 解密、URL 刷新与有限恢复状态机、停滞看门狗，以及使用静音 WAV 时钟的原生桌面歌词镜像。配套设置面板支持深色/浅色主题与可拖动浮窗。
+FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `audioplayer.*`，以 `HTMLAudioElement` + Web Audio API 播放；提供可插拔的 `FPAudioBus` DSP 总线、Worker 优先的 `.ncm` 解密、URL 刷新与有限恢复状态机、停滞看门狗，以及可选的静音 WAV 时钟原生桌面歌词（默认只探测，需在设置中手动开启）。自动诊断写盘默认关闭，写入宿主数据目录；禁用时不接管播放器。配套设置面板支持深色/浅色主题与可拖动浮窗。
 
 ### 检查
 
@@ -48,7 +48,7 @@ FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `au
 - [x] 提供 `LICENSE`（GPL-3.0-or-later），与仓库开源协议一致
 - [x] `manifest.json` 字段完整，`injects.Main` 顺序正确，版本号 1.0
 - [x] `preview.jpg` 已提供并在 manifest 中声明
-- [x] 本地测试通过：333 项通过 / 0 失败
+- [x] 本地测试通过：383 项通过 / 0 失败
 - [x] 打包与 `verify-bundle.ps1` 校验通过
 - [x] `.betterncm-ignore` 已排除 `tests/`、`tools/`、`submission/`、`dist/` 等非运行时文件
 - [x] 仓库地址与作者已配置为 `FFlollipop`
@@ -58,4 +58,4 @@ FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `au
 ### 备注
 
 - 插件内部页面底部带「源码仓库」「问题反馈」链接，指向上面插件仓库的地址。
-- 当前预构建产物：`dist/FrontendPlay3-1.0.plugin`，150,995 字节，SHA-256 `F7F6C17EA939BBF4DD953AAEEBE83C7D32F57E1027E6ACDF63317958D63667B9`（GitHub 链接版）。
+- 当前预构建产物：`dist/FrontendPlay3-1.0.plugin`，154,203 字节，SHA-256 `11C0207D3B41C04768719830494A7131E5CF8B3EF1887A4BF02E46EEDA8E40F8`（GitHub 链接版）。
