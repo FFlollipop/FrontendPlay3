@@ -29,7 +29,7 @@ FrontendPlay3 基于网易云音乐 **2.x** 时代的原版前端播放插件 **
 
 ## 安装
 
-1. 下载本仓库 `dist/FrontendPlay3-1.0.plugin`。
+1. 下载本仓库 `dist/FrontendPlay3-1.01.plugin`。
 2. 放入 `C:\betterncm\plugins\`，重启网易云音乐。
 3. BetterNCM 会自动解压到 `plugins_runtime\FrontendPlay3\`。
 

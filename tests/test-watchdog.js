@@ -43,6 +43,8 @@ function rig(overrides) {
         temporaryDisabled: false,
         hasPlayer: true,
         playing: true,
+        playIntent: true,
+        hasLoad: true,
         paused: false,
         currentTime: 0,
         readyState: 4,
@@ -206,4 +208,24 @@ module.exports = async function run(t) {
     r.at(1500); r.tick();
     t.ok("有播放意图但没有播放器 → 也能进入自愈（" + r.calls.join(",") + "）");
     assert.ok(r.calls.length > 0, "no-player 故障应触发升级");
+
+    // ---------------------------------------------------------------- 15
+    r = rig();
+    r.snap.hasPlayer = false;
+    r.snap.sinceLoad = 5000;
+    r.snap.playIntent = false;
+    r.at(0); r.tick();
+    r.at(5000); r.tick();
+    r.at(20000); r.tick();
+    t.eq("没有播放意图时，无播放器不得自愈轰炸原生", r.calls.length, 0);
+
+    // ---------------------------------------------------------------- 16
+    r = rig();
+    r.snap.temporaryDisabled = true;
+    r.snap.hasLoad = false;
+    r.snap.nativeProgressAt = 100000;
+    r.at(0); r.tick();
+    r.at(20000); r.tick();
+    t.eq("无 load 参数可重放时，原生回退分支不反复下发 load",
+        r.calls.filter(function (c) { return c === "nativeReload"; }).length, 0);
 };

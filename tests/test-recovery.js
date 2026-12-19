@@ -156,6 +156,80 @@ module.exports = async function run(t) {
         t.eq("自动播放被拒后记录错误名", h3b.window.FP3Bridge.state.lastPlayError, "NotAllowedError");
         t.ok("自动播放策略拒绝立即回退原生（不再等待看门狗静音十几秒）");
 
+        // =========================================================== ③c 回退后原生 onLoad 补发 play
+        var h3c = make();
+        h3c.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
+        await h3c.settle(10);
+        var el3c = lastAudio(h3c);
+        el3c.play = function () {
+            var err = new Error("play blocked by autoplay policy");
+            err.name = "NotAllowedError";
+            return Promise.reject(err);
+        };
+        h3c.window.channel.call("audioplayer.play", function () { }, ["832241_ONLINE", "832241_ONLINE|resume|T"]);
+        await h3c.settle(40);
+        t.eq("play 被拒后进入原生回退", h3c.window.FP3Bridge.state.temporaryDisabled, true);
+        var playsBefore3c = originCalls(h3c, "audioplayer.play").length;
+        var loadsBefore3c = originCalls(h3c, "audioplayer.load").length;
+        h3c.window.channel.__handlers["audioplayer.onLoad"](0, { code: 0, duration: 240 });
+        await h3c.settle(10);
+        var nativePlays3c = originCalls(h3c, "audioplayer.play");
+        assert.strictEqual(nativePlays3c.length, playsBefore3c + 1,
+            "原生 onLoad 成功后必须补发一次 audioplayer.play");
+        t.eq("补发 play 使用客户端原始参数", JSON.stringify(nativePlays3c[nativePlays3c.length - 1].args),
+            JSON.stringify(["832241_ONLINE", "832241_ONLINE|resume|T"]));
+        assert.strictEqual(originCalls(h3c, "audioplayer.load").length, loadsBefore3c,
+            "补发 play 不应触发第二次原生 load");
+        // 第二次 onLoad 不能重复补发
+        h3c.window.channel.__handlers["audioplayer.onLoad"](0, { code: 0, duration: 240 });
+        await h3c.settle(10);
+        t.eq("补发原生 play 只执行一次", originCalls(h3c, "audioplayer.play").length, playsBefore3c + 1);
+        t.ok("回退后原生 load 成功补发原生 play（真机根因修复）");
+
+        // =========================================================== ③d 回退等待原生 load 期间用户暂停 → 不补发 play
+        var h3d = make();
+        h3d.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
+        await h3d.settle(10);
+        var el3d = lastAudio(h3d);
+        el3d.play = function () {
+            var err = new Error("play blocked by autoplay policy");
+            err.name = "NotAllowedError";
+            return Promise.reject(err);
+        };
+        h3d.window.channel.call("audioplayer.play", function () { }, ["832241_ONLINE", "832241_ONLINE|resume|T"]);
+        await h3d.settle(40);
+        var playsBefore3d = originCalls(h3d, "audioplayer.play").length;
+        h3d.window.channel.call("audioplayer.pause", function () { }, ["832241_ONLINE", "832241_ONLINE"]);
+        h3d.window.channel.__handlers["audioplayer.onLoad"](0, { code: 0, duration: 240 });
+        await h3d.settle(10);
+        t.eq("回退等待原生 load 时暂停，不再补发 play", originCalls(h3d, "audioplayer.play").length, playsBefore3d);
+        t.ok("回退等待期间的 pause 会取消待补发的原生 play");
+
+        // =========================================================== ③e 原生回退 load 失败 → 短暂重试
+        var h3e = make();
+        h3e.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
+        await h3e.settle(10);
+        var el3e = lastAudio(h3e);
+        el3e.play = function () {
+            var err = new Error("play blocked by autoplay policy");
+            err.name = "NotAllowedError";
+            return Promise.reject(err);
+        };
+        h3e.window.channel.call("audioplayer.play", function () { }, ["832241_ONLINE", "832241_ONLINE|resume|T"]);
+        await h3e.settle(40);
+        var loadsBefore3e = originCalls(h3e, "audioplayer.load").length;
+        var playsBefore3e = originCalls(h3e, "audioplayer.play").length;
+        // 模拟真机启动时第一次原生 load 失败（code=3）
+        h3e.window.channel.__handlers["audioplayer.onLoad"](0, { code: 3, duration: 0 });
+        await h3e.settle(60);
+        assert.strictEqual(originCalls(h3e, "audioplayer.load").length, loadsBefore3e + 1,
+            "原生回退 load 失败后应自动重发一次原生 load");
+        t.ok("原生回退 load 失败会自动短暂重试（缩短启动等待）");
+        // 重试成功 → 补发 play
+        h3e.window.channel.__handlers["audioplayer.onLoad"](0, { code: 0, duration: 240 });
+        await h3e.settle(10);
+        t.eq("重试成功后补发原生 play 一次", originCalls(h3e, "audioplayer.play").length, playsBefore3e + 1);
+
         // =========================================================== ④ error 阶梯
         var h4 = make();
         h4.window.channel.call("audioplayer.load", function () { }, ["832241_ONLINE", ONLINE]);
@@ -343,6 +417,17 @@ module.exports = async function run(t) {
         assert.ok(ly6.status().health.nativeEvents.load >= 1,
             "被屏蔽的原生事件仍要记进健康度（否则自检会把'在播'误报成'没动'）");
         t.ok("3.2.0：镜像期间影子播放器的 load/progress/playState 一律屏蔽，但仍计入健康度");
+
+        // 停止镜像后，影子播放器排队中的原生事件可能迟到；必须继续屏蔽，避免把 UI 改成暂停态。
+        h6.window.channel.call("audioplayer.play", function () { }, ["832241_ONLINE", "832241_ONLINE|resume|T"]);
+        await h6.settle(2);
+        ly6.stopMirror({ silent: true, reason: "test-stop" });
+        var lateBefore = h6.events.seen.playState.length;
+        h6.window.channel.__handlers["audioplayer.onPlayState"](0, "x|play|", 2);
+        t.eq("停止镜像后迟到的原生 onPlayState 不送达 UI",
+            h6.events.seen.playState.length, lateBefore);
+        t.eq("停止镜像后前端 playState 不被原生影子改写成暂停",
+            h6.window.FP3Bridge.state.info.playState, 1);
 
         // =========================================================== ⑩ 3.3.0 按需镜像
         // 用户实测反馈：mirror 确实让歌词滚起来了，但"同一首歌解码两遍"太吃内存。

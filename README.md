@@ -1,4 +1,4 @@
-# FrontendPlay3 1.0
+# FrontendPlay3 1.01
 
 > **本项目是一个 vibecoding 项目**
 
@@ -23,6 +23,8 @@ FrontendPlay3 是网易云音乐 3.x 的前端播放层。它接管 `channel.cal
 - **前端播放**：加载在线/本地/NCM 曲目，合成 `onLoad` / `onPlayProgress` / `onPlayState` / `onEnd` 等事件。
 - **恢复状态机**：在线地址过期时通过客户端已注册的刷新协议获取新 URL；单曲最多刷新 2 次 + 原地重载 1 次；耗尽后 sticky 原生回退，并在原生 `load` 成功后 seek 到原位置。
 - **看门狗**：停滞检测与四阶段自愈，恢复期间不叠加升级。
+- **启动回退重试**：启动时若前端播放被自动播放策略拒绝，立即交还原生播放器；原生 `load` 瞬时失败时自动重试（最多 3 次），成功后补发原生 `play`，不再等待看门狗。
+- **运行时禁用交接**：播放中禁用插件时，先把当前曲目进度交还原生播放器再停止接管（暂停状态只恢复位置），重新启用后由下一首接管前端播放。
 - **NCM 解密**：Worker 优先，主线程分片降级；可禁用 NCM 缓存。
 - **桌面歌词（可选）**：首次安装默认只做命令探测，不会启动镜像或写 WAV；需在设置中手动选择“原生歌词（静音时钟）”后，才按需镜像，使用运行时生成的 8kHz 静音 WAV 作为原生播放器时钟，避免原曲二次解码；失败自动回退旧的原曲镜像。
 - **诊断与隐私**：自动诊断写盘默认关闭，可在设置中开启；仅在开启或手动导出时写入宿主数据目录，不写插件目录或硬编码路径，写入失败会如实提示。
@@ -32,7 +34,7 @@ FrontendPlay3 是网易云音乐 3.x 的前端播放层。它接管 `channel.cal
 
 ## 安装
 
-将 `dist/FrontendPlay3-1.0.plugin` 放入 `C:\betterncm\plugins\` 后重启网易云。BetterNCM 会解压 `plugins_runtime\FrontendPlay3\`。也可将其它 BetterNCM 仓库中的插件放入同一目录。
+将 `dist/FrontendPlay3-1.01.plugin` 放入 `C:\betterncm\plugins\` 后重启网易云。BetterNCM 会解压 `plugins_runtime\FrontendPlay3\`。也可将其它 BetterNCM 仓库中的插件放入同一目录。
 
 ## 文件
 

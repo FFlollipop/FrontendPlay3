@@ -59,8 +59,10 @@ function rig(opts) {
     }
     host.window.betterncm.fs.remove = function (p) {
         removes.push(p);
+        if (opts.remove) return opts.remove(p, removes);
         return Promise.resolve(true);
     };
+    if (opts.readDir) host.window.betterncm.fs.readDir = opts.readDir;
     host.window.betterncm_native.app = {
         datapath: function () { return "C:\\betterncm"; }
     };
@@ -74,11 +76,13 @@ function rig(opts) {
         originCall: function (name, cb, args) { sent.push({ name: name, args: args }); },
         getVolume: function () { return volume; },
         getPosition: function () { return position; },
+        setTimeout: opts.setTimeout || function (fn, ms) { return setTimeout(fn, ms); },
+        clearTimeout: opts.clearTimeout || function (t) { clearTimeout(t); },
         setConfig: function (patch) { Object.keys(patch).forEach(function (k) { cfg[k] = patch[k]; }); }
     });
 
     return {
-        ly: ly, cfg: cfg, sent: sent, events: events, writes: writes, removes: removes,
+        ly: ly, host: host, cfg: cfg, sent: sent, events: events, writes: writes, removes: removes,
         names: function () { return sent.map(function (s) { return s.name; }); },
         last: function (name) {
             for (var i = sent.length - 1; i >= 0; i--) if (sent[i].name === name) return sent[i];
@@ -213,4 +217,50 @@ module.exports = async function run(t) {
     t.eq("status 带 clock 快照", typeof r.ly.status().clock.phase, "string");
     t.eq("probeSnapshot 带 clock 快照", typeof r.ly.probeSnapshot().clock.phase, "string");
     t.eq("selfTest 带 clock 快照", typeof r.ly.selfTest().clock.phase, "string");
+
+    // 10. 停止静音镜像：stop 释放 WAV 文件句柄；remove 失败按退避重试；迟到原生事件屏蔽尾
+    r = rig({
+        setTimeout: function (fn) { return setTimeout(fn, 1); },
+        remove: function (p, calls) {
+            if (calls.length <= 2) return Promise.reject(new Error("file locked"));
+            return Promise.resolve(true);
+        }
+    });
+    r.ly.startMirror(AUDIO_ID, INFO, [AUDIO_ID, INFO]);
+    await wait(5);
+    r.ly.mirrorCommand("audioplayer.play", [AUDIO_ID, TOKEN]);
+    r.ly.noteNativeEvent("audioplayer.onLoad", [AUDIO_ID, { code: 0, duration: 905 }]);
+    var clockPath = r.writes[0].path;
+    r.ly.stopMirror({ reason: "test-stop" });
+    t.eq("静音时钟镜像停止时发送原生 stop（释放文件句柄）",
+        r.last("audioplayer.stop") && r.last("audioplayer.stop").args[0], AUDIO_ID);
+    t.eq("停止镜像后 mirroring=false", r.ly.status().mirroring, false);
+    t.eq("停止镜像后仍处于原生事件屏蔽尾", r.ly.shouldShieldNative(), true);
+    await wait(30);
+    t.eq("删除被锁的时钟文件会重试到成功并清掉待清理记录",
+        r.removes.filter(function (p) { return p === clockPath; }).length >= 3 &&
+        r.host.window.localStorage.getItem("fp3.lastClockFile") === null, true);
+    r.setClock(1002000);
+    t.eq("屏蔽尾到期后不再拦截原生事件", r.ly.shouldShieldNative(), false);
+
+    // 11. 启动时清理上次进程遗留的时钟文件，并扫描目录里的其它旧时钟文件
+    r = rig({
+        readDir: function () {
+            return Promise.resolve([
+                "C:\\betterncm\\fp3-clock-111-1.wav",
+                "C:\\betterncm\\fp3-clock-222.5-2.wav",
+                "C:\\betterncm\\other.wav"
+            ]);
+        }
+    });
+    r.host.window.localStorage.setItem("fp3.lastClockFile", "C:\\betterncm\\stale-clock.wav");
+    r.ly.cleanupStaleClock();
+    await wait(5);
+    t.eq("启动清理上次遗留的时钟 WAV", r.removes.indexOf("C:\\betterncm\\stale-clock.wav") >= 0, true);
+    t.eq("启动扫描清理目录里遗留的旧时钟 WAV",
+        r.removes.indexOf("C:\\betterncm\\fp3-clock-111-1.wav") >= 0 &&
+        r.removes.indexOf("C:\\betterncm\\fp3-clock-222.5-2.wav") >= 0, true);
+    t.eq("清理时不误删非时钟文件", r.removes.indexOf("C:\\betterncm\\other.wav") < 0, true);
+    t.eq("清理成功后删除待清理记录",
+        r.host.window.localStorage.getItem("fp3.lastClockFile") === null, true);
 };

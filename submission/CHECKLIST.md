@@ -9,7 +9,7 @@
 本仓库是独立发布仓库，前端运行文件在仓库根目录，`subpath` 为 `/`。
 
 - [x] 运行文件位于根目录：9 个 JS + `manifest.json` + `preview.jpg`
-- [x] `manifest.json`：`name` / `slug` / `version` 1.0 / `ncm3-compatible: true` / `injects.Main` 顺序正确
+- [x] `manifest.json`：`name` / `slug` / `version` 1.01 / `ncm3-compatible: true` / `injects.Main` 顺序正确
 - [x] `"fork_of": "LibFrontendPlay"` 已标注原版（2.x 原版，非 3 版本，<https://github.com/BetterNCM/LibFrontendPlay>）
 - [x] `preview.jpg` 1200×675，77,655 字节
 - [x] `LICENSE`（GPL-3.0-or-later）存在
@@ -17,15 +17,15 @@
 - [x] `.gitignore` 存在
 - [x] 自动化测试：**383 通过 / 0 失败**（在仓库根运行 `node tests\run.js`）
 - [x] 打包与校验通过（`tools\package-plugins.ps1 -OutDir dist -Force`、`tools\verify-bundle.ps1 -Path dist`）
-- [x] 当前预构建：`dist/FrontendPlay3-1.0.plugin`，154,203 字节，SHA-256 `11C0207D3B41C04768719830494A7131E5CF8B3EF1887A4BF02E46EEDA8E40F8`
+- [x] 当前预构建：`dist/FrontendPlay3-1.01.plugin`，168,910 字节，SHA-256 `1663B65FD3B9257512CBBF3D6F7487F697AD498B9CCEF9D25F8F53B79FDC737C`
 
 ## 二、发布前必须完成
 
 - [x] 仓库地址与作者已配置为 `FFlollipop`（`fp3-ui.js`、`manifest.json`、`README.md`、`submission/`）
-- [x] 已按最终源码重新运行测试与打包，新哈希已记录并覆盖 `dist/FrontendPlay3-1.0.plugin`
+- [x] 已按最终源码重新运行测试与打包，新哈希已记录并覆盖 `dist/FrontendPlay3-1.01.plugin`
 - [ ] 在本目录初始化仓库并推送到 GitHub `main` 分支：
-      `git init && git add . && git commit -m "FrontendPlay3 1.0" && git branch -M main && git remote add origin https://github.com/FFlollipop/FrontendPlay3.git && git push -u origin main`
-- [ ] 创建 Release `v1.0`，上传 `dist/FrontendPlay3-1.0.plugin` 与预览图
+      `git init && git add . && git commit -m "FrontendPlay3 1.01" && git branch -M main && git remote add origin https://github.com/FFlollipop/FrontendPlay3.git && git push -u origin main`
+- [ ] 创建 Release `v1.01`，上传 `dist/FrontendPlay3-1.01.plugin` 与预览图
 - [ ] 确认 GitHub 仓库中的原始文件可访问，仓库公开
 - [ ] 向 BetterNCM-Plugins 提交 PR：新增 `plugins-list/FrontendPlay3.json`（内容见 `submission/plugins-list/FrontendPlay3.json` 与 `submission/PR.md`）
 - [ ] 安装真机验证：下载 Release / dist 插件放入 `C:\betterncm\plugins\`，确认商店中显示名称、描述与预览图

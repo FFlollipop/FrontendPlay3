@@ -2,16 +2,16 @@
 
 ## 短版（论坛 / QQ群 / 评论区）
 
-【BetterNCM 插件发布】FrontendPlay3 1.0 上线！
+【BetterNCM 插件发布】FrontendPlay3 1.01 上线！
 网易云音乐 3.x 的前端播放层：Web Audio 播放 + 可插拔 DSP 总线 + NCM 解密 + 掉线自愈 + 静音时钟驱动的原生桌面歌词，带深色/浅色设置面板。
 本项目是一个 vibecoding 项目（用户 + AI 编程助手协作）。
 原版（2.x 时代，非 3 版本）LibFrontendPlay：https://github.com/BetterNCM/LibFrontendPlay
 插件仓库：https://github.com/FFlollipop/FrontendPlay3
-下载：仓库 `dist/FrontendPlay3-1.0.plugin`
+下载：仓库 `dist/FrontendPlay3-1.01.plugin`
 
 ## 长版（发布说明 / Release Notes）
 
-### FrontendPlay3 1.0
+### FrontendPlay3 1.01
 
 > 本项目是一个 vibecoding 项目（由用户与 AI 编程助手协作完成）。
 
@@ -30,7 +30,7 @@
 
 #### 安装
 
-1. 下载 `dist/FrontendPlay3-1.0.plugin`（或从 Release 下载）。
+1. 下载 `dist/FrontendPlay3-1.01.plugin`（或从 Release 下载）。
 2. 放入 `C:\betterncm\plugins\`。
 3. 重启网易云音乐。
 

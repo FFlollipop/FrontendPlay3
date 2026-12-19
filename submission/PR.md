@@ -15,7 +15,7 @@
 - 插件仓库：<https://github.com/FFlollipop/FrontendPlay3>
 - 默认分支：`main`
 - subpath：`/`
-- 版本：1.0
+- 版本：1.01
 - 作者：FFlollipop
 - BetterNCM 要求：`>= 1.0.0`
 - 网易云音乐要求：3.x（`ncm3-compatible: true`，测试环境 3.1.44.205670 / CEF 91）
@@ -46,7 +46,7 @@ FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `au
 
 - [x] 插件源码位于公开仓库根目录，运行所需 JS、`manifest.json`、`preview.jpg` 均直接可见
 - [x] 提供 `LICENSE`（GPL-3.0-or-later），与仓库开源协议一致
-- [x] `manifest.json` 字段完整，`injects.Main` 顺序正确，版本号 1.0
+- [x] `manifest.json` 字段完整，`injects.Main` 顺序正确，版本号 1.01
 - [x] `preview.jpg` 已提供并在 manifest 中声明
 - [x] 本地测试通过：383 项通过 / 0 失败
 - [x] 打包与 `verify-bundle.ps1` 校验通过
@@ -58,4 +58,4 @@ FrontendPlay3 是面向网易云音乐 3.x 的前端播放层插件：接管 `au
 ### 备注
 
 - 插件内部页面底部带「源码仓库」「问题反馈」链接，指向上面插件仓库的地址。
-- 当前预构建产物：`dist/FrontendPlay3-1.0.plugin`，154,203 字节，SHA-256 `11C0207D3B41C04768719830494A7131E5CF8B3EF1887A4BF02E46EEDA8E40F8`（GitHub 链接版）。
+- 当前预构建产物：`dist/FrontendPlay3-1.01.plugin`，168,910 字节，SHA-256 `1663B65FD3B9257512CBBF3D6F7487F697AD498B9CCEF9D25F8F53B79FDC737C`（GitHub 链接版）。

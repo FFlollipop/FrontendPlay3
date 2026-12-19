@@ -337,6 +337,51 @@ module.exports = async function run(t) {
         t.ok("补挂后禁用恢复到宿主包装而非插件初始化前的原始实现", hf.channel.call === ncmWrapper);
         hf.dispose();
         t.ok("冷启动禁用不接管；启用/禁用可干净还原钩子且不盲发暂停");
+
+        // =========================================================== 9. 运行中禁用 → 交回原生
+        var hg = boot({});
+        var gId = "1234_GID";
+        hg.window.channel.call("audioplayer.load", function () { }, [
+            gId, { musicurl: "https://m8.music.126.net/g.mp3", songId: 1234, playId: gId }
+        ]);
+        await hg.settle(10);
+        var gel = hg.window.__audios[hg.window.__audios.length - 1];
+        gel.dispatch("canplay");
+        gel.currentTime = 42.5;
+        hg.window.channel.call("audioplayer.play", function () { }, [gId, gId]);
+        hg.window.FP3Bridge.setEnabled(false);
+        t.eq("运行中禁用：把当前 load 原样交回原生一次",
+            originCalls(hg, "audioplayer.load").length, 1);
+        t.eq("运行中禁用：保留原曲位置供原生续播", Math.round(hg.window.FP3Bridge.state._nativeResumePos), 43);
+        t.eq("运行中禁用：标记临时原生态并释放前端播放器",
+            !!hg.window.FP3Bridge.state.temporaryDisabled && !hg.window.FP3Bridge.state.currentAudioPlayer, true);
+        // 原生 load 成功事件到达后，插件应补发 seek + play，让原生真的出声
+        hg.channel.__handlers["audioplayer.onLoad"](gId, { code: 0, duration: 100 });
+        t.eq("运行中禁用：原生 load 后补发 seek 到原位置", originCalls(hg, "audioplayer.seek").length, 1);
+        t.eq("运行中禁用：原生 load 后补发 play 启动原生播放", originCalls(hg, "audioplayer.play").length, 1);
+        var hseek = originCalls(hg, "audioplayer.seek")[0];
+        t.eq("运行中禁用：补发 seek 使用原 playId 和原位置",
+            hseek.args[0] === gId && Math.round(hseek.args[2]) === 43, true);
+        var hplay = originCalls(hg, "audioplayer.play")[0];
+        t.eq("运行中禁用：补发 play 使用当前曲目 id", hplay.args[0] === gId, true);
+        hg.dispose();
+
+        // 禁用时前端处于暂停 → 原生只加载/定位，不应擅自开始播放
+        var hh = boot({});
+        var hhId = "1234_HH";
+        hh.window.channel.call("audioplayer.load", function () { }, [
+            hhId, { musicurl: "https://m8.music.126.net/h.mp3", songId: 1234, playId: hhId }
+        ]);
+        await hh.settle(10);
+        var hhel = hh.window.__audios[hh.window.__audios.length - 1];
+        hhel.dispatch("canplay");
+        hhel.currentTime = 12;
+        hh.window.channel.call("audioplayer.pause", function () { }, [hhId, hhId]);
+        hh.window.FP3Bridge.setEnabled(false);
+        hh.channel.__handlers["audioplayer.onLoad"](hhId, { code: 0, duration: 100 });
+        t.eq("暂停中禁用：原生 load 后仍 seek 到原位置", originCalls(hh, "audioplayer.seek").length, 1);
+        t.eq("暂停中禁用：不向原生补发 play（不擅自开播）", originCalls(hh, "audioplayer.play").length, 0);
+        hh.dispose();
     } finally {
         hosts.forEach(function (h) { h.dispose(); });
     }
