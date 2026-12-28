@@ -158,6 +158,17 @@ module.exports = async function run(t) {
     r.ly.mirrorCommand("audioplayer.seek", [AUDIO_ID, "s1", 100]);
     t.eq("静音时钟播放中的 seek 转发原生", r.count("audioplayer.seek"), seekBefore + 1);
     t.eq("seek 带新位置", r.last("audioplayer.seek").args[2], 100);
+    r.ly.noteTransport("waiting");
+    r.ly.noteTransport("waiting");
+    t.eq("前端缓冲时暂停静音时钟", r.ly.state.clock.paused, true);
+    r.setPosition(269.64);
+    r.ly.noteTransport("playing");
+    t.eq("缓冲结束恢复镜像", r.ly.state.clock.playing, true);
+    t.eq("缓冲结束按真实位置校正", r.last("audioplayer.seek").args[2], 269.64);
+    r.ly.noteTransport("waiting");
+    r.ly.noteTransport("pause");
+    r.ly.noteTransport("playing");
+    t.eq("缓冲中手动暂停不自动重启时钟", r.ly.state.clock.playing, false);
 
     // 5. writeFile 失败 → 回退原音频镜像
     r = rig({ write: function () { return Promise.reject(new Error("disk full")); } });
@@ -173,9 +184,20 @@ module.exports = async function run(t) {
     r = rig();
     r.ly.startMirror(AUDIO_ID, INFO, [AUDIO_ID, INFO]);
     await wait(5);
+    r.setPosition(269.64);
+    r.ly.noteTransport("pause");
     r.ly.noteNativeEvent("audioplayer.onLoad", [AUDIO_ID, { code: -1, errorCode: 7 }]);
     t.eq("onLoad 失败回退原音频", r.last("audioplayer.load").args[1].musicurl, INFO.musicurl);
     t.eq("onLoad 失败后 phase=legacy", r.ly.status().clock.phase, "legacy");
+    t.eq("回退镜像保留落点", r.last("audioplayer.seek").args[2], 269.64);
+    t.eq("暂停时回退不会私自开始播放", r.count("audioplayer.play"), 0);
+    r.ly.noteTransport("play");
+    r.ly.mirrorCommand("audioplayer.play", [AUDIO_ID, TOKEN]);
+    r.ly.noteTransport("waiting");
+    t.eq("回退镜像跟随前端缓冲", r.count("audioplayer.pause"), 1);
+    r.setPosition(271.5);
+    r.ly.noteTransport("playing");
+    t.eq("回退镜像缓冲恢复后校正", r.last("audioplayer.seek").args[2], 271.5);
 
     // 6b. onLoad 早于客户端 play（没有可用参数）时，先停在 ready 等 play
     r = rig();

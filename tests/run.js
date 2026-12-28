@@ -10,6 +10,10 @@
 "use strict";
 
 var SUITES = [
+    { id: "direct", name: "直驱原生桌面歌词", file: "./test-direct" },
+    { id: "lyrics-sync", name: "桌面双语歌词与拖动定位", file: "./test-sync" },
+    { id: "routing-api", name: "第三方插件兼容", file: "./test-extensions" },
+    { id: "routing", name: "1.1.0 routing", file: "./test-routing" },
     { id: "ncm", name: "ncm 解密（容器往返 / 分片 / Worker / meta）", file: "./test-ncm" },
     { id: "bridge", name: "FP3 命令桥（拦截 / 合成事件 / 回退 / 旁路）", file: "./test-bridge" },
     { id: "watchdog", name: "卡死自愈阶梯（假时钟 / 四级升级 / 冷却 / 原生回退）", file: "./test-watchdog" },

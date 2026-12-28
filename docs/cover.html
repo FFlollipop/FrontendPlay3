@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FrontendPlay3 · BetterNCM 封面</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;background:#050712}
+#art{position:relative;isolation:isolate;width:1200px;height:675px;overflow:hidden;color:#fff;
+  font-family:"Segoe UI","Microsoft YaHei",sans-serif;
+  background:radial-gradient(ellipse 65% 94% at 86% 74%,#ea502a 0%,#a52330 30%,transparent 72%),
+  radial-gradient(ellipse 70% 98% at 94% 4%,#7850ac 0%,#422851 45%,transparent 84%),
+  radial-gradient(ellipse 55% 60% at 16% 88%,#631739 0%,transparent 85%),linear-gradient(132deg,#0e0b20,#211228 70%,#762444)}
+#art::after{content:"";position:absolute;inset:0;z-index:-1;opacity:.16;
+  background:radial-gradient(#e5fbff88 1px,transparent 1.7px) 2px 1px / 22px 22px;
+  mask-image:linear-gradient(155deg,#000,transparent 32%,transparent 42%,#000 94%)}
+#wave{position:absolute;inset:0;z-index:-2;width:100%;height:100%}
+.copy{position:absolute;left:103px;top:143px;z-index:3}
+h1{font:900 83px/1.14 "Segoe UI Black","Segoe UI",sans-serif;letter-spacing:-.039em;
+  padding:0 9px 10px 0;margin:0;filter:drop-shadow(0 4px 12px #01091e46);white-space:nowrap}
+h1 span{background:linear-gradient(165deg,#ffb668 2%,#ff764d 47%,#ff4f5f 90%);
+  background-clip:text;-webkit-background-clip:text;color:transparent;padding-right:.05em}
+p{font:700 40px/1.25 "Microsoft YaHei","Noto Sans SC",sans-serif;
+  color:#ffe2d5;display:flex;align-items:center;gap:18px;
+  margin:12px 0 0 4px;letter-spacing:1px;text-shadow:0 3px 10px #09051544}
+p i{width:8px;height:8px;border-radius:100%;background:currentColor;opacity:.75}
+
+.stack{position:absolute;inset:0;pointer-events:none}
+.tile{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:start;
+  width:306px;height:306px;border-radius:62px;
+  font:700 37px/1.15 "Microsoft YaHei",sans-serif;letter-spacing:2px;
+  transform-origin:50% 50%;overflow:hidden}
+.tile:before{content:"";position:absolute;inset:3px;border:2px solid #ffffff58;border-radius:59px;
+  background:linear-gradient(130deg,#fff2,transparent 32%,transparent 68%,#fff1);pointer-events:none}
+.rear{top:118px;left:848px;transform:perspective(1250px) rotateY(-16deg) rotateX(9deg) rotateZ(10deg);
+  color:#ecedff;padding-top:37px;
+  background:radial-gradient(80% 96% at 10% 90%,#b674a6,transparent),linear-gradient(148deg,#9699ed 0,#49437a 22%,#201f42 70%,#484880);
+  box-shadow:inset 1px 4px 8px #fcecff9c,inset -4px -4px 6px #160e42,
+    1px 3px 0 #a195cd,3px 8px 0 #4e446e,6px 15px 0 #27254f,8px 17px 0 #7e6d9e,16px 44px 76px #06031899}
+.rear strong{margin-left:15px;text-shadow:0 3px 12px #18103670}
+.chip{width:150px;margin:18px -77px 0 0;filter:drop-shadow(0 3px 10px #d7cfff50)}
+.face{top:216px;left:648px;width:334px;height:334px;
+  transform:perspective(1200px) rotateY(18deg) rotateX(8deg) rotateZ(-11deg);
+  background:linear-gradient(132deg,#ffde9a 0,#ff923d 9%,#ff512c 40%,#ff303e 77%,#f12868 94%);
+  box-shadow:inset 3px 5px 9px #fff5b5a8,inset -3px -3px 6px #7e083b5e,1px 2px 0 #ffdb99,
+  2px 6px 0 #d43729,4px 10px 0 #a7142f,6px 16px 0 #710d34,7px 17px 0 #ff726f,
+  -12px 38px 68px #340715ae,4px 28px 85px #ff49257d}
+.face:after{content:"";position:absolute;inset:0 0 50%;background:linear-gradient(to bottom,#fff1,#ffe0cb25);clip-path:ellipse(90% 72% at 25% 0%)}
+.face svg{width:244px;margin:22px 0 0;filter:drop-shadow(0 5px 5px #b4202563)}
+.face strong{order:-1;margin-top:42px;text-shadow:0 3px 8px #8116115e;font-size:41px}
+#art:before{content:"";position:absolute;top:90px;left:614px;width:550px;height:530px;
+  background:conic-gradient(from 90deg,#ffac7830,transparent 20%,#ff3b3b45 60%,transparent 89%);filter:blur(30px);border-radius:50%;transform:rotate(-19deg)}
+
+</style>
+</head>
+<body>
+<main id="art">
+<canvas id="wave" width="2400" height="1350" aria-hidden="true"></canvas>
+<header class="copy">
+<h1>Frontend<span>Play3</span></h1>
+<p>前端播放<i></i>原生桌面歌词</p>
+</header>
+<section class="stack" aria-label="网页前端位于原生后端前方">
+  <div class="tile rear">
+    <strong>原生后端</strong>
+    <svg class="chip" viewBox="0 0 160 160" aria-hidden="true">
+      <g stroke="#d7d9ff" fill="none" stroke-width="7" stroke-linecap="round">
+        <rect x="25" y="25" width="110" height="110" rx="23" fill="#dddfff16"/>
+        <rect x="48" y="48" width="64" height="64" rx="10" fill="#dbdfff52"/>
+        <path d="M48 7v16 M80 7v16 M112 7v16 M48 137v16 M80 137v16 M112 137v16
+          M7 48h16 M7 80h16 M7 112h16 M137 48h16 M137 80h16 M137 112h16"/>
+      </g>
+    </svg>
+  </div>
+  <div class="tile face">
+    <svg viewBox="0 0 240 176" aria-hidden="true">
+      <rect x="6" y="6" width="228" height="164" rx="27" fill="#ffdeb11a" stroke="#fff8ee" stroke-width="10"/>
+      <path d="M7 48H233" stroke="#fff9ec" stroke-width="8"/>
+      <g fill="#fff9f2"><circle cx="32" cy="28" r="6"/><circle cx="52" cy="28" r="6"/><circle cx="72" cy="28" r="6"/>
+        <path d="M101 78Q101 69 110 74L156 102Q166 109 156 115L110 143Q101 148 101 139Z"/>
+      </g>
+      <path d="M39 103v12 M57 89v40 M75 78v62 M181 86v46 M199 99v20" stroke="#fff9f1" stroke-width="10" stroke-linecap="round"/>
+    </svg>
+    <strong>网页前端</strong>
+  </div>
+</section>
+</main>
+<script>
+// A self-contained print master. All positions use the 1200 x 675 artboard.
+const ctx=document.querySelector('#wave').getContext('2d');
+ctx.scale(2,2);
+const colors=["#9328ff","#ff4ca0","#fc5031","#ffbf73","#ff8373"];
+function ribbon(k,opacity,spread){
+  const grad=ctx.createLinearGradient(0,0,1200,0);
+  colors.forEach((color,i)=>grad.addColorStop(i/4,color));
+  ctx.globalCompositeOperation='lighter';
+  ctx.strokeStyle=grad;
+  const path=t=>{
+    ctx.beginPath();
+    ctx.moveTo(-90,414+Math.sin(t*2.4)*95+k*125);
+    ctx.bezierCurveTo(105,656-t*299+k*120,181,262+t*290+k*55,385,431+t*70+k*82);
+    ctx.bezierCurveTo(625,648-t*82+k*108,868,160+k*218-spread*t,1300,60+k*160+230*t);
+  };
+  for(let i=0;i<=53;i++){
+    let t=i/53; path(t);
+    ctx.lineWidth=i===0||i===53?2.8:1.1;
+    ctx.globalAlpha=opacity*(.14+Math.pow(Math.abs(2*t-1),4)*.71);
+    ctx.stroke();
+  }
+  for(let i of [0,1]){
+    path(i); ctx.globalAlpha=opacity*.22;ctx.lineWidth=12;
+    ctx.shadowColor=colors[2];ctx.shadowBlur=42;ctx.stroke();
+    ctx.shadowBlur=0;
+  }
+}
+ribbon(1,.25,112); ribbon(0,.66,84);
+ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+let seed=214;
+function random(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+for(let i=0;i<600;i++){
+  const x=random()*1200, y=434+90*Math.sin(x/111)+random()*170-76, r=random()**5*1.7+.3;
+  ctx.fillStyle=colors[i%colors.length];ctx.globalAlpha=.08+random()*.54;
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()
+}
+</script>
+<script>document.fonts.ready.then(()=>window.coverReady=true)</script>
+</body>
+</html>
